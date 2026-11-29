@@ -206,6 +206,14 @@ rejected. Threshold values are initial, uncalibrated starting points.
 Measured on the 50-pair FFHQ development set, i5-8250U CPU, 2026-11-28. Without restoration
 (alpha blend): 2.99 s / 0.860. The proxy uses the same ArcFace as the swap input.
 
+**Swap passes** (`quality.swap_passes`: `auto` in balanced/high, 1 in fast): with 2 the
+already swapped crop goes through InSwapper once more with the same identity, which makes
+the source identity stronger. Development set (50 pairs, balanced, CPU): identity proxy
+0.784 -> 0.793 (the proxy uses the swap's own ArcFace, so it favours this), swap time
+4.1 -> 5.8 s; a few faces get slightly stronger contrast. `auto` uses 2 passes only when
+the swapper session actually runs on CUDA and 1 on CPU (GPU timing **not benchmarked**).
+Applies to images, batches and video. `metadata.target.mask.swap_passes` reports it.
+
 Individual switches (`quality.*`): `mask_mode` (`landmark|soft|ellipse`), `mouth_mask`,
 `mouth_open_threshold`, `occlusion_mask`, `blend_mode` (`two_band|alpha`), `swap_resolution`
 (`128|256|512|auto`, pixel boost = 4x/16x swap cost), `detail_transfer`, `enhancement`,

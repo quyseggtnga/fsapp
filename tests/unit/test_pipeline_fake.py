@@ -291,3 +291,52 @@ def test_low_confidence_faces_are_reported():
         "source_face_low_confidence"
         not in confident.extract_identity(synthetic_image(seed=6), timer).warnings
     )
+
+
+class CountingBackend(FakeBackend):
+    def __init__(self, providers):
+        self.providers = providers
+        self.calls = 0
+
+    def swap(self, source_identity, target_face):
+        self.calls += 1
+        return super().swap(source_identity, target_face)
+
+
+@pytest.mark.parametrize(
+    ("providers", "setting", "resolution", "expected_calls"),
+    [
+        (["CPUExecutionProvider"], "auto", 128, 1),
+        (["CUDAExecutionProvider", "CPUExecutionProvider"], "auto", 128, 2),
+        (["CPUExecutionProvider"], 2, 128, 2),
+        (["CUDAExecutionProvider"], 1, 128, 1),
+        (["CUDAExecutionProvider"], "auto", 256, 8),  # 2 passes x 4 pixel-boost sub-crops
+    ],
+)
+def test_swap_passes(providers, setting, resolution, expected_calls):
+    backend = CountingBackend(providers)
+    pipe = SwapPipeline(
+        SwapConfig(mask_mode="soft", mouth_mask=False, color_matching=False,
+                   swap_passes=setting, swap_resolution=resolution),
+        FakeDetector([face_at(300, 200, 0.9)]),
+        FakeEncoder(),
+        backend,
+    )  # fmt: skip
+    timer = StageTimer()
+    identity = pipe.extract_identity(synthetic_image(seed=3), timer)
+    target = synthetic_image(400, 600, seed=4)
+    res = pipe.swap_target(identity, target, timer)
+    assert backend.calls == expected_calls
+    assert res.metadata["mask"]["swap_passes"] == expected_calls // (4 if resolution == 256 else 1)
+    if expected_calls % 2 == 0 and resolution == 128:
+        # the fake swap inverts colours: two passes give the crop back -> face unchanged
+        cx, cy = 300, 200
+        assert np.abs(res.image[cy, cx].astype(int) - target[cy, cx].astype(int)).max() <= 3
+
+
+def test_fast_profile_keeps_one_pass():
+    from localfaceswap.config import load_config
+
+    assert load_config(env={}, profile="fast").swap_passes == 1
+    assert load_config(env={}).swap_passes == "auto"
+    assert load_config(env={}, profile="high").swap_passes == "auto"

@@ -46,6 +46,7 @@ PROFILE_PRESETS: dict[str, dict[str, Any]] = {
         "edge_guard": "off",
         "source_cleanup": "off",
         "glasses_correction": 0.0,
+        "swap_passes": 1,
     },
     "balanced": {
         "mask_mode": "landmark",
@@ -113,6 +114,7 @@ YAML_MAPPING: dict[tuple[str, str], str] = {
     ("quality", "color_matching"): "color_matching",
     ("quality", "color_mode"): "color_mode",
     ("quality", "swap_resolution"): "swap_resolution",
+    ("quality", "swap_passes"): "swap_passes",
     ("quality", "blend_mode"): "blend_mode",
     ("quality", "detail_transfer"): "detail_transfer",
     ("quality", "mouth_mask"): "mouth_mask",
@@ -170,6 +172,10 @@ class SwapConfig(BaseModel):
     # crop is split into 4/16 interleaved 128 px sub-crops, each swapped, then re-interleaved;
     # ~4x/16x inference cost). "auto": 256 when the target face is larger than 256 px.
     swap_resolution: Literal["auto", 128, 256, 512] = 128
+    # InSwapper passes: 2 swaps the already swapped crop once more with the same identity
+    # (stronger source identity; development A/B: identity proxy 0.784 -> 0.793, CPU time
+    # 4.1 -> 5.8 s). "auto": 2 when the swapper session runs on CUDA, 1 on CPU.
+    swap_passes: Literal["auto", 1, 2] = "auto"
     blend_mode: Literal["alpha", "two_band"] = "two_band"
     # Adds the target's fine texture where the swap was upscaled (off: restoration does
     # this better; useful with enhancement disabled).
