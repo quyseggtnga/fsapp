@@ -276,3 +276,18 @@ def test_restorer_contract_check():
 
     with pytest.raises(ModelLoadError):
         FaceRestorer(IdentityRestorer(256), size=512, template="ffhq_512", blend=0.8)
+
+
+def test_low_confidence_faces_are_reported():
+    """Faces found only through the detection fallback threshold carry a warning."""
+    pipe = make_pipeline([face_at(300, 200, 1.2, conf=0.4)], color_matching=False)
+    timer = StageTimer()
+    identity = pipe.extract_identity(synthetic_image(seed=6), timer)
+    assert "source_face_low_confidence" in identity.warnings
+    res = pipe.swap_target(identity, synthetic_image(400, 600, seed=5), timer)
+    assert "target_face_low_confidence" in res.metadata["warnings"]
+    confident = make_pipeline([face_at(300, 200, 1.2)], color_matching=False)
+    assert (
+        "source_face_low_confidence"
+        not in confident.extract_identity(synthetic_image(seed=6), timer).warnings
+    )

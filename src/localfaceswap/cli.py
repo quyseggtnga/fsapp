@@ -531,6 +531,12 @@ def video(
     detection_interval: Annotated[int | None, typer.Option("--detection-interval")] = None,
     crf: Annotated[int | None, typer.Option("--crf", help="H.264 quality (lower = better)")] = None,
     max_frames: Annotated[int | None, typer.Option("--max-frames")] = None,
+    workers: Annotated[
+        int | None,
+        typer.Option(
+            "--workers", help="Concurrent swap workers (1 = sequential; 2-4 to keep a GPU busy)."
+        ),
+    ] = None,
     threads: Annotated[int | None, typer.Option("--threads")] = None,
     overwrite: Annotated[
         bool,
@@ -563,7 +569,7 @@ def video(
         use_tracking = _parse_bool(tracking, "--tracking")
         interval = 1 if use_tracking is False else detection_interval
         vcfg = load_video_config(
-            config, detection_interval=interval, crf=crf, max_frames=max_frames
+            config, detection_interval=interval, crf=crf, max_frames=max_frames, workers=workers
         )
         with FaceSwapper(cfg) as engine, console.status("processing video...") as status:
 

@@ -211,6 +211,11 @@ class SwapPipeline:
 
         return gate
 
+    def _confidence_flags(self, face: DetectedFace, role: str) -> list[str]:
+        """Faces found only through the detection fallback threshold (often occluded)."""
+        low = face.confidence < self.config.detection_threshold
+        return [f"{role}_face_low_confidence"] if low else []
+
     def run_swap(self, latent: np.ndarray, crop: np.ndarray, factor: int) -> np.ndarray:
         """Swap at native size, or as ``factor**2`` interleaved native sub-crops."""
         if factor == 1:
@@ -243,7 +248,7 @@ class SwapPipeline:
             with timer.stage("source_landmarks"):
                 points = self.landmarker.estimate(source_rgb, face)
         prep = None
-        warnings = quality_flags(face, "source")
+        warnings = quality_flags(face, "source") + self._confidence_flags(face, "source")
         if cfg.source_cleanup != "off" and self.parser is not None and points is not None:
             with timer.stage("source_cleanup"):
                 prep = clean_source(
@@ -471,7 +476,8 @@ class SwapPipeline:
             "checks": checks,
             "color_params": color_params,
             "mask": mask_info,
-            "warnings": quality_flags(face, "target", backend.crop_size),
+            "warnings": quality_flags(face, "target", backend.crop_size)
+            + self._confidence_flags(face, "target"),
         }
         return TargetSwap(image=result, metadata=metadata)
 

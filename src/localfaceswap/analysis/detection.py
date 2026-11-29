@@ -108,6 +108,7 @@ class ScrfdDetector:
         input_sizes: Sequence[int],
         threshold: float,
         nms_threshold: float,
+        fallback_threshold: float | None = None,
     ) -> None:
         if len(session.inputs) != 1 or len(session.outputs) != 3 * len(STRIDES):
             raise ModelLoadError(
@@ -122,6 +123,9 @@ class ScrfdDetector:
         self.input_sizes = tuple(input_sizes)
         self.threshold = threshold
         self.nms_threshold = nms_threshold
+        if fallback_threshold is not None and fallback_threshold >= threshold:
+            raise ModelLoadError("detection fallback threshold must be below the threshold")
+        self.fallback_threshold = fallback_threshold
 
     def _detect_at(
         self, image_rgb: np.ndarray, size: int
@@ -130,11 +134,18 @@ class ScrfdDetector:
         blob = ((canvas.astype(np.float32) - INPUT_MEAN) / INPUT_STD).transpose(2, 0, 1)[None]
         outputs = self.session.run({self.session.input_names[0]: np.ascontiguousarray(blob)})
         outputs = [o[0] if o.ndim == 3 else o for o in outputs]
-        boxes, scores, kps = decode_outputs(outputs, size, self.threshold)
+        min_score = self.threshold if self.fallback_threshold is None else self.fallback_threshold
+        boxes, scores, kps = decode_outputs(outputs, size, min_score)
         return boxes / scale, scores, kps / scale
 
     def detect(self, image_rgb: np.ndarray) -> list[DetectedFace]:
-        """Detect at every configured scale and merge duplicates with NMS."""
+        """Detect at every configured scale and merge duplicates with NMS.
+
+        Faces scoring at least ``threshold`` are returned. Only when there is none, faces
+        scoring at least ``fallback_threshold`` are returned instead (heavily occluded faces
+        score low). One inference serves both: greedy NMS never lets a lower score suppress
+        a higher one, so the confident set is exactly what ``threshold`` alone would give.
+        """
         results = [self._detect_at(image_rgb, size) for size in self.input_sizes]
         boxes = np.concatenate([r[0] for r in results])
         scores = np.concatenate([r[1] for r in results])
@@ -157,4 +168,5 @@ class ScrfdDetector:
             )
             if landmarks_valid(face):
                 faces.append(face)
-        return faces
+        confident = [f for f in faces if f.confidence >= self.threshold]
+        return confident if confident else faces

@@ -15,6 +15,7 @@ runtime:
 detection:
   input_sizes: [320, 640]  # multi-scale: 640 misses close-ups, 320 misses small faces in large images
   confidence_threshold: 0.6
+  fallback_threshold: 0.3     # only when no face reaches 0.6 (heavily occluded faces); null = off
   nms_threshold: 0.4
   selection: index      # faces are ordered by size: index 0 = largest face
 
@@ -66,6 +67,8 @@ video:
   detection_interval: 5     # detector every N frames; 106-point landmarks track in between
   identity_threshold: 0.3   # ArcFace similarity to re-associate the tracked target person
   max_landmark_jump: 0.5    # landmark jump (inter-ocular distances) that forces re-detection
+  coast_frames: 10          # detector misses the tracked face (hand over it): follow landmarks up to N frames
+  reacquire_frames: 15      # lost <= N frames ago: retake the only face at the same place without ArcFace
   scene_cut_threshold: 0.6  # HSV histogram correlation below this = scene cut
   smoothing: true           # One Euro filter on landmarks (reset at cuts)
   smoothing_min_cutoff: 1.5
@@ -73,6 +76,7 @@ video:
   color_smoothing: 0.8      # EMA weight of past color-correction parameters
   mouth_close_ratio: 0.75   # mouth mask hysteresis (off threshold = on * ratio)
   queue_size: 4             # bounded decode/encode queues (frames)
+  workers: 1                # concurrent swap_face workers; 2-4 keep a GPU busy (same output)
   crf: 18                   # H.264 quality
   preset: medium
   encoder_threads: 2

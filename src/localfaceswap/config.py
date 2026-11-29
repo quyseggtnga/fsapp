@@ -16,7 +16,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from localfaceswap.exceptions import ConfigError
 
@@ -93,6 +100,7 @@ YAML_MAPPING: dict[tuple[str, str], str] = {
     ("detection", "input_size"): "_input_size",  # single size (alias)
     ("detection", "input_sizes"): "detection_sizes",
     ("detection", "confidence_threshold"): "detection_threshold",
+    ("detection", "fallback_threshold"): "detection_fallback_threshold",
     ("detection", "nms_threshold"): "nms_threshold",
     ("detection", "selection"): "face_selection",
     ("swap", "backend"): "backend",
@@ -145,6 +153,9 @@ class SwapConfig(BaseModel):
     # faces in large images at 320, so both scales are run and merged with NMS.
     detection_sizes: tuple[int, ...] = (320, 640)
     detection_threshold: float = Field(default=0.6, gt=0.0, lt=1.0)
+    # Used only when no face reaches ``detection_threshold`` (heavily occluded faces score
+    # low); such faces are reported with a ``*_face_low_confidence`` warning. None = off.
+    detection_fallback_threshold: float | None = Field(default=0.3, gt=0.0, lt=1.0)
     nms_threshold: float = Field(default=0.4, gt=0.0, lt=1.0)
 
     profile: QualityProfile = "balanced"
@@ -235,6 +246,13 @@ class SwapConfig(BaseModel):
             return "fill" if value else "off"
         return value
 
+    @model_validator(mode="after")
+    def _fallback_below_threshold(self) -> SwapConfig:
+        fallback = self.detection_fallback_threshold
+        if fallback is not None and fallback >= self.detection_threshold:
+            raise ValueError("detection_fallback_threshold must be below detection_threshold")
+        return self
+
     @field_validator("detection_sizes", mode="before")
     @classmethod
     def _coerce_sizes(cls, value: Any) -> Any:
@@ -271,6 +289,12 @@ class VideoConfig(BaseModel):
     identity_threshold: float = Field(default=0.3, ge=-1.0, le=1.0)
     # Landmark jump (in inter-ocular distances) that invalidates the track.
     max_landmark_jump: float = Field(default=0.5, gt=0.0)
+    # Occlusion: when the detector misses the tracked face (hand/object over it), keep
+    # following its landmarks for up to this many frames (0 = drop the track at once).
+    coast_frames: int = Field(default=10, ge=0, le=300)
+    # A face lost at most this many frames ago is taken back without an ArcFace check when
+    # it is the only face at the same place (never after an identity rejection/scene cut).
+    reacquire_frames: int = Field(default=15, ge=0, le=300)
     # HSV histogram correlation below which a scene cut is declared.
     scene_cut_threshold: float = Field(default=0.6, ge=-1.0, le=1.0)
     smoothing: bool = True  # One Euro filter on landmarks
@@ -279,6 +303,9 @@ class VideoConfig(BaseModel):
     color_smoothing: float = Field(default=0.8, ge=0.0, lt=1.0)  # EMA weight of history
     mouth_close_ratio: float = Field(default=0.75, gt=0.0, le=1.0)  # hysteresis off/on
     queue_size: int = Field(default=4, ge=1, le=64)
+    # Concurrent swap_face workers (1 = sequential, lowest memory). >1 overlaps frames so a
+    # GPU is fed while other frames do their CPU work; same output, more RAM/VRAM.
+    workers: int = Field(default=1, ge=1, le=16)
     crf: int = Field(default=18, ge=0, le=51)
     preset: Literal["ultrafast", "veryfast", "faster", "fast", "medium", "slow"] = "medium"
     encoder_threads: int = Field(default=2, ge=0, le=64)

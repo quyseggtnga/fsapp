@@ -306,3 +306,183 @@ def test_bframe_stream_mux_keeps_all_frames(tmp_path, ext):
     final = tmp_path / f"final{ext}"
     assert mux_audio(silent, src, final) == 1
     assert sum(1 for _ in iter_frames(final)) == 16
+
+
+# ------------------------------------------------------------------- ordered colour filter
+def _color_run(n, no_face, no_color, resets, workers, seed):
+    """Drive OrderedColor like swap_video: frames are prepared and submitted in order
+    (no-face frames are finished right away), workers take random times, some swaps
+    finish without using the filter (errors / too few pixels)."""
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from localfaceswap.video.processing import OrderedColor
+    from localfaceswap.video.temporal import EmaFilter
+
+    rng = np.random.default_rng(seed)
+    delays = rng.random(n) * 0.003
+    stop = threading.Event()
+    color = OrderedColor(EmaFilter(0.8), stop)
+    results = {}
+
+    def swap(i, color_filter):
+        try:
+            time.sleep(delays[i])
+            if i not in no_color:
+                results[i] = color_filter(np.full(3, float(i)), np.full(3, -float(i)))
+        finally:
+            color.finish(i)
+
+    futures = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        try:
+            for i in range(n):
+                if i in resets:
+                    color.reset_at(i)
+                if i in no_face:
+                    color.finish(i)
+                else:
+                    futures.append(pool.submit(swap, i, color.for_frame(i)))
+            for f in futures:
+                f.result(timeout=10)
+        finally:
+            stop.set()  # never leave workers blocked if an assertion fails
+    return results
+
+
+@pytest.mark.parametrize("workers", [1, 2, 4])
+def test_ordered_color_matches_the_sequential_filter(workers):
+    from localfaceswap.video.temporal import EmaFilter
+
+    n, no_face, no_color, resets = 40, {3, 4, 17, 39}, {8, 9, 21}, {4, 12, 21, 25}
+    ema, expected = EmaFilter(0.8), {}
+    for i in range(n):  # sequential reference (swap_video with one worker)
+        if i in resets:
+            ema.reset()
+        if i not in no_face and i not in no_color:
+            expected[i] = ema(np.full(3, float(i)), np.full(3, -float(i)))
+    for seed in range(3):
+        got = _color_run(n, no_face, no_color, resets, workers, seed)
+        assert set(got) == set(expected)
+        for i, (ratio, shift) in expected.items():
+            assert np.allclose(got[i][0], ratio) and np.allclose(got[i][1], shift)
+
+
+def test_ordered_color_waiters_stop_on_cancellation():
+    import threading
+
+    from localfaceswap.video.processing import OrderedColor, SwapCancelled
+    from localfaceswap.video.temporal import EmaFilter
+
+    stop = threading.Event()
+    color = OrderedColor(EmaFilter(0.5), stop)
+    errors = []
+
+    def late_frame() -> None:
+        try:
+            color.for_frame(5)(np.ones(3), np.zeros(3))  # frames 0-4 never finish
+        except SwapCancelled as exc:
+            errors.append(exc)
+
+    t = threading.Thread(target=late_frame)
+    t.start()
+    stop.set()
+    t.join(timeout=5)
+    assert not t.is_alive() and len(errors) == 1
+
+
+def test_video_config_workers_bounds():
+    assert VideoConfig().workers == 1
+    assert VideoConfig(workers=4).workers == 4
+    with pytest.raises(ValueError):
+        VideoConfig(workers=0)
+
+
+# ------------------------------------------------------------------- occlusion robustness
+class OccludedWorld(FakeWorld):
+    """``hidden`` faces are missed by the detector (e.g. a hand over them) but their
+    landmarks can still be followed from the previous position."""
+
+    def __init__(self):
+        super().__init__()
+        self.hidden = False
+
+    def detect(self, rgb):
+        return [] if self.hidden else super().detect(rgb)
+
+
+def _occl_tracker(world, interval=2, coast=4, reacquire=6):
+    cfg = VideoConfig(detection_interval=interval, coast_frames=coast, reacquire_frames=reacquire)
+    return TargetTracker(world.detect, world.embed, world, SwapConfig(), cfg)
+
+
+def test_tracked_face_missed_by_the_detector_is_coasted_for_a_while():
+    rgb = np.zeros((300, 400, 3), np.uint8)
+    world = OccludedWorld()
+    world.faces = [(_face(150, 150), np.eye(4)[0])]
+    tracker = _occl_tracker(world, interval=2, coast=4)
+    assert tracker.update(rgb, 0).event == "acquired"
+    world.hidden = True  # hand over the face from frame 1
+    events = [tracker.update(rgb, i).event for i in range(1, 9)]
+    # detections at 2, 4, 6 miss; landmarks keep the track until the coast window (4) ends
+    assert events[:5] == ["tracked", "coasted", "tracked", "coasted", "tracked"]
+    assert "no_face" in events[5:]
+    world.hidden = False
+    assert tracker.update(rgb, 9, force_detect=True).event in {
+        "reacquired_by_position",
+        "redetected",
+    }
+
+
+def test_lost_face_is_reacquired_by_position_without_identity_check():
+    rgb = np.zeros((300, 400, 3), np.uint8)
+    me, other = np.eye(4)[0], np.eye(4)[1]
+    world = OccludedWorld()
+    world.faces = [(_face(150, 150), me)]
+    tracker = _occl_tracker(world, coast=0, reacquire=6)
+    tracker.update(rgb, 0)
+    world.hidden = True
+    assert tracker.update(rgb, 2).event == "no_face"  # coasting off: track dropped
+    world.hidden = False
+    # the occluded target embeds like someone else now, but it is the only face there
+    world.faces = [(_face(152, 150), other)]
+    calls = world.embed_calls
+    update = tracker.update(rgb, 4)
+    assert update.event == "reacquired_by_position" and update.face is not None
+    assert world.embed_calls == calls  # no ArcFace check
+
+
+def test_position_reacquisition_has_limits():
+    rgb = np.zeros((300, 400, 3), np.uint8)
+    me, other = np.eye(4)[0], np.eye(4)[1]
+    # 1) too late: identity check is required again
+    world = OccludedWorld()
+    world.faces = [(_face(150, 150), me)]
+    tracker = _occl_tracker(world, coast=0, reacquire=3)
+    tracker.update(rgb, 0)
+    world.hidden = True
+    tracker.update(rgb, 2)
+    world.hidden = False
+    world.faces = [(_face(150, 150), other)]
+    assert tracker.update(rgb, 10).event == "identity_rejected"
+    # 2) after an identity rejection the position is not trusted any more
+    assert tracker.update(rgb, 11, force_detect=True).event == "identity_rejected"
+    # 3) a second face next to the old place makes it ambiguous -> identity check
+    world = OccludedWorld()
+    world.faces = [(_face(150, 150), me)]
+    tracker = _occl_tracker(world, coast=0, reacquire=6)
+    tracker.update(rgb, 0)
+    world.hidden = True
+    tracker.update(rgb, 2)
+    world.hidden = False
+    world.faces = [(_face(150, 150), other), (_face(200, 150), other)]
+    assert tracker.update(rgb, 4).event == "identity_rejected"
+    # 4) a scene cut forgets the old place
+    world = OccludedWorld()
+    world.faces = [(_face(150, 150), me)]
+    tracker = _occl_tracker(world, coast=0, reacquire=6)
+    tracker.update(rgb, 0)
+    tracker.reset(scene_cut=True)
+    world.faces = [(_face(150, 150), other)]
+    assert tracker.update(rgb, 1, force_detect=True).event == "identity_rejected"

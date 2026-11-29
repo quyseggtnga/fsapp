@@ -103,6 +103,7 @@ def build_detector(
         input_sizes=config.detection_sizes,
         threshold=config.detection_threshold,
         nms_threshold=config.nms_threshold,
+        fallback_threshold=config.detection_fallback_threshold,
     )
 
 

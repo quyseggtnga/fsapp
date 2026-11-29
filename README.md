@@ -145,6 +145,15 @@ audio stream copy -> output validation (frame count, duration, audio streams) ->
   (~ms instead of ~hundreds of ms for multi-scale detection).
 - Temporal state (One Euro landmark filter, color-parameter EMA, mouth-mask hysteresis) is
   reset at scene cuts and on track re-acquisition.
+- `--workers N` / `video.workers` (default 1): scene cuts, tracking and smoothing stay in
+  frame order, while up to N frames run `swap_face` (swap inference, parsing, masks, colour,
+  blending) concurrently on the same sessions, so a GPU gets work while other frames do their
+  CPU stages. The color EMA is still applied in frame order and frames are encoded in order:
+  the output is identical to `--workers 1` (frame-exact, real models, CPU integration test).
+  At most `2 x N` frames are in flight. Memory grows by the extra activations/frames, not by
+  model copies (CPU, 640x480, 24 frames, single run: 0.364 -> 0.466 fps, peak RSS 1458 ->
+  1833 MB with 3 workers). GPU speed-up is **not benchmarked** (no GPU on the dev machine);
+  on Colab T4 try 2-4 and compare `effective_fps` in the result metadata.
 - Timestamps are preserved (constant and variable frame rate); audio is copied without
   re-encoding; the container gets an edited-content `comment`. Display-rotation metadata is
   applied to frames (rotated inputs are **NOT TESTED**). Output: `.mp4`, `.mkv`, `.mov`.

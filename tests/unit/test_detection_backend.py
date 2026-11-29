@@ -146,3 +146,25 @@ def test_multiscale_merges_and_keeps_single_scale_hits():
     only_large = ScaleAwareSession({128: (20, 1.0, 0.8)})
     det = ScrfdDetector(only_large, input_sizes=(64, 128), threshold=0.5, nms_threshold=0.4)
     assert [f.bbox for f in det.detect(img)] == [(16, 16, 48, 48)]
+
+
+def test_fallback_threshold_only_used_when_no_confident_face():
+    img = np.zeros((64, 64, 3), np.uint8)
+    weak = ScaleAwareSession({128: (20, 1.0, 0.4)})  # occluded face: low score
+    strict = ScrfdDetector(weak, input_sizes=(64, 128), threshold=0.5, nms_threshold=0.4)
+    assert strict.detect(img) == []
+    fallback = ScrfdDetector(
+        weak, input_sizes=(64, 128), threshold=0.5, nms_threshold=0.4, fallback_threshold=0.3
+    )
+    faces = fallback.detect(img)
+    assert len(faces) == 1 and faces[0].confidence == pytest.approx(0.4)
+    # a confident face elsewhere wins: the weak candidate is not returned with it
+    mixed = ScaleAwareSession({64: (6, 0.5, 0.9), 128: (30, 1.0, 0.4)})
+    det = ScrfdDetector(
+        mixed, input_sizes=(64, 128), threshold=0.5, nms_threshold=0.4, fallback_threshold=0.3
+    )
+    assert [round(f.confidence, 2) for f in det.detect(img)] == [0.9]
+    with pytest.raises(ModelLoadError):
+        ScrfdDetector(
+            weak, input_sizes=(64,), threshold=0.5, nms_threshold=0.4, fallback_threshold=0.5
+        )

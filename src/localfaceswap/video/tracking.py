@@ -7,6 +7,12 @@
   frame's box (~ms instead of ~hundreds of ms for detection).
 * If no candidate matches the reference identity, the frame is left unchanged instead of
   swapping a different person.
+* Occlusion (a hand, hair or an object over the face) often makes the detector miss the
+  tracked face or the ArcFace similarity drop. A tracked face the detector misses keeps
+  being followed by its landmarks for up to ``coast_frames`` frames, and a face lost
+  shortly before (``reacquire_frames``) is taken back without an identity check when it is
+  the only face at the same place. Neither applies after an identity rejection or a scene
+  cut, so another person is never swapped by position alone.
 """
 
 from __future__ import annotations
@@ -89,19 +95,33 @@ class TargetTracker:
         self._last_detection = -(10**9)
         self._rejected: list[tuple[int, int, int, int]] = []
         self._rejected_at = -(10**9)
+        self._now = 0
+        self._coast_since: int | None = None  # first frame the detector missed the track
+        self._lost_points: np.ndarray | None = None  # last landmarks of a lost track
+        self._lost_at = -(10**9)
 
     def reset(self, scene_cut: bool = False) -> None:
         """Drop the spatial track; the target identity is kept.
 
-        On a scene cut the cache of rejected (non-target) faces is cleared as well.
+        The last position is remembered for spatial re-acquisition (``reacquire_frames``).
+        On a scene cut it is forgotten and the cache of rejected faces is cleared as well.
         """
+        if self._points is not None and not scene_cut:
+            self._lost_points, self._lost_at = self._points, self._now
         self.active = False
         self._points = None
+        self._coast_since = None
         if scene_cut:
             self._rejected = []
             self._rejected_at = -(10**9)
+            self._forget_lost()
+
+    def _forget_lost(self) -> None:
+        self._lost_points = None
+        self._lost_at = -(10**9)
 
     def update(self, rgb: np.ndarray, index: int, force_detect: bool = False) -> TrackUpdate:
+        self._now = index
         due = index - self._last_detection >= self._video_cfg.detection_interval
         if self.active and not force_detect and not due:
             tracked = self._track(rgb)
@@ -131,11 +151,39 @@ class TargetTracker:
         self._points = points
         return TrackUpdate(face, points, detected=False, reacquired=False, event="tracked")
 
+    def _coast(self, rgb: np.ndarray, index: int) -> TrackUpdate | None:
+        """The detector missed the tracked face (typically occluded): keep following its
+        landmarks for at most ``coast_frames`` frames (jump/validity checks still apply)."""
+        if self._coast_since is None:
+            self._coast_since = index
+        if index - self._coast_since > self._video_cfg.coast_frames:
+            return None
+        tracked = self._track(rgb)
+        if tracked is None:
+            return None
+        return TrackUpdate(tracked.face, tracked.points, detected=True, reacquired=False,
+                           event="coasted")  # fmt: skip
+
+    @staticmethod
+    def _unambiguous(
+        candidates: list[DetectedFace], predicted: tuple[int, int, int, int]
+    ) -> DetectedFace | None:
+        """The only face overlapping ``predicted`` (IoU >= CONFIDENT_IOU, others 0)."""
+        overlaps = sorted(((_iou(f.bbox, predicted), i) for i, f in enumerate(candidates)),
+                          reverse=True)  # fmt: skip
+        if overlaps[0][0] >= CONFIDENT_IOU and all(o == 0.0 for o, _ in overlaps[1:]):
+            return candidates[overlaps[0][1]]
+        return None
+
     def _detect_and_associate(self, rgb: np.ndarray, index: int) -> TrackUpdate:
         self._last_detection = index
         was_active = self.active
         faces = self._detect(rgb)
         if not faces:
+            if was_active and self._points is not None and self._video_cfg.coast_frames > 0:
+                coasted = self._coast(rgb, index)
+                if coasted is not None:
+                    return coasted
             self.reset()
             return TrackUpdate(None, None, detected=True, reacquired=False, event="no_face")
         similarity: float | None = None
@@ -157,12 +205,21 @@ class TargetTracker:
         else:
             candidates = list(faces)
             match: DetectedFace | None = None
+            spatial = False
             if was_active and self._points is not None:
                 predicted = self._box_from_points(self._points)
                 candidates.sort(key=lambda f: -_iou(f.bbox, predicted))
-                overlaps = [_iou(f.bbox, predicted) for f in candidates]
-                if overlaps[0] >= CONFIDENT_IOU and all(o == 0.0 for o in overlaps[1:]):
-                    match = candidates[0]  # unambiguous continuation of the track
+                match = self._unambiguous(candidates, predicted)  # continuation of the track
+            elif (
+                self._lost_points is not None
+                and index - self._lost_at <= self._video_cfg.reacquire_frames
+            ):
+                # lost a moment ago (e.g. hidden by a hand): the only face at the same
+                # place is taken back without ArcFace (occluded faces embed poorly)
+                predicted = self._box_from_points(self._lost_points)
+                candidates.sort(key=lambda f: -_iou(f.bbox, predicted))
+                match = self._unambiguous(candidates, predicted)
+                spatial = match is not None
             if match is None:
                 recent = index - self._rejected_at < self._video_cfg.detection_interval
                 for face in candidates[:MAX_IDENTITY_CANDIDATES]:
@@ -177,11 +234,16 @@ class TargetTracker:
                     self._rejected_at = index
                 self._rejected = [f.bbox for f in candidates]
                 self.reset()
+                self._forget_lost()  # never re-acquire by position after a rejection
                 return TrackUpdate(
                     None, None, detected=True, reacquired=False, event="identity_rejected"
                 )
             chosen = match
-            event = "redetected" if was_active else "reacquired"
+            event = (
+                "redetected"
+                if was_active
+                else ("reacquired_by_position" if spatial else "reacquired")
+            )
         points = self._landmarker.estimate(rgb, chosen)
         pcx, pcy, psize = _points_box(points)
         dcx = (chosen.bbox[0] + chosen.bbox[2]) / 2
@@ -192,6 +254,8 @@ class TargetTracker:
         self._confidence = chosen.confidence
         self._points = points
         self.active = True
+        self._coast_since = None
+        self._forget_lost()
         return TrackUpdate(
             self._face(points, chosen.bbox),
             points,
