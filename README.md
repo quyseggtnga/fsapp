@@ -213,6 +213,21 @@ the source identity stronger. Development set (50 pairs, balanced, CPU): identit
 4.1 -> 5.8 s; a few faces get slightly stronger contrast (GPU timing **not benchmarked**).
 Applies to images, batches and video. `metadata.target.mask.swap_passes` reports it.
 
+**Hands over the face** (`quality.hand_protection`: on in `high`, off in balanced/fast; needs
+`pip install ".[hands]"` (LiteRT) and the `mediapipe_hand_landmarker` model, Apache-2.0):
+skin-coloured fingers on the face (a hand under the chin, a finger on the cheek, a hand
+holding a phone) pass the colour skin guard and BiSeNet (no hand class), so the swap painted
+face over them. The MediaPipe hand landmarker (palm detector on face-centred squares of 1.5/2/3
+face sizes + 21 landmarks) gives a hand silhouette; where it overlaps the face, the target's
+hand pixels are kept after swap/restoration and the jaw morph is skipped for that face.
+Measured (FFHQ smoke/development, `high`): on 5 real hands over faces the hand-region dE to
+the target went from 1.5-30 to <= 0.5, identity proxy change -0.008 .. +0.003; on the 50
+development pairs 1 pair has a hand (activated), the other 49 outputs are pixel-identical;
+~0.13-0.25 s per face on CPU. Limits: hands cut by the image border, gloved hands and hands
+holding objects are often missed (model card scope); objects other than hands are not covered.
+`metadata.target.mask.hands` reports detections. Video: per frame, not temporally smoothed
+(**not evaluated on video**).
+
 **Lip colour** (`quality.lip_color_match`, balanced/high: 1.0, fast: 0; the swapped crop
 is parsed once more, ~+0.2 s CPU): the swapped lips move towards the target's lip colour
 (lipstick kept, lips no longer tinted by the skin transfer). Bounded shift, feathered lip

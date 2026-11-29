@@ -192,3 +192,22 @@ models:
     commercial_allowed: false
     distribution_allowed: false
     evidence: docs/licenses/glasses_basis.md
+
+  - model_id: mediapipe_hand_landmarker
+    role: hand_landmarks
+    version: mediapipe-hand_landmarker-float16-1 (GCS generation 1682480004222387)
+    source: https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
+    sha256: fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1
+    file_path: mediapipe/hand_landmarker.task
+    format: tflite_task
+    input_contract:
+      bundle: "zip: hand_detector.tflite + hand_landmarks_detector.tflite"
+      detector: "input_1 float32 [1,192,192,3] RGB in [0,1]; outputs [1,2016,18] boxes+7 keypoints, [1,2016,1] logits (SSD anchors, strides 8/16/16/16)"
+      landmarks: "input_1 float32 [1,224,224,3] RGB in [0,1] (rotated hand ROI); outputs [1,63] 21 x (x,y,z) px, [1,1] presence, [1,1] handedness, [1,63] world"
+    providers: [LiteRT-CPU]
+    weights_license: "Apache-2.0 (Google MediaPipe Hand Tracking model card, Oct 2021: 'LICENSED UNDER Apache License, Version 2.0')"
+    license_status: VERIFIED_COMMERCIAL
+    research_allowed: true
+    commercial_allowed: true
+    distribution_allowed: true
+    evidence: docs/licenses/mediapipe_hand_landmarker.md

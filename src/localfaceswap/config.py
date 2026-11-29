@@ -73,6 +73,7 @@ PROFILE_PRESETS: dict[str, dict[str, Any]] = {
         "glasses_correction": GLASSES_CORRECTION_DEFAULT,
         "lip_color_match": LIP_COLOR_MATCH_DEFAULT,
         "face_shape_morph": 0.75,
+        "hand_protection": True,
     },
 }
 
@@ -128,6 +129,7 @@ YAML_MAPPING: dict[tuple[str, str], str] = {
     ("quality", "mouth_open_threshold"): "mouth_open_threshold",
     ("quality", "occlusion_mask"): "occlusion_mask",
     ("quality", "lip_color_match"): "lip_color_match",
+    ("quality", "hand_protection"): "hand_protection",
     ("quality", "enhancement"): "enhancement",
     ("quality", "enhancement_model"): "enhancement_model",
     ("quality", "enhancement_blend"): "enhancement_blend",
@@ -220,6 +222,10 @@ class SwapConfig(BaseModel):
     # Moves the swapped lips' colour this fraction towards the target's lips (face parser,
     # the swapped crop is parsed once more; balanced/high: 1.0). 0 = off.
     lip_color_match: float = Field(default=0.0, ge=0.0, le=1.0)
+    # Keep the target's hands over the face (MediaPipe hand landmarks; skin-coloured fingers
+    # pass every colour/parsing cue). Needs the "hands" extra and mediapipe_hand_landmarker.
+    # high: on (development: 1/50 pairs had a hand on the face, the other 49 were unchanged).
+    hand_protection: bool = False
 
     max_image_pixels: int = Field(default=40_000_000, ge=1)
     max_file_bytes: int = Field(default=64 * 1024 * 1024, ge=1)

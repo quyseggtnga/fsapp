@@ -384,3 +384,66 @@ def test_lip_match_runs_on_the_swapped_crop():
 def test_lip_match_requires_the_parser():
     with pytest.raises(ConfigError):
         make_pipeline([face_at(300, 200, 0.9)], lip_color_match=0.5)
+
+
+class FakeHands:
+    """One upright hand whose index finger lies across the face (cx=300, cy=200)."""
+
+    def __init__(self, found=True):
+        self.found = found
+
+    def detect(self, image, face_box):
+        from localfaceswap.analysis.hands import Hand
+        from tests.unit.test_hands import _hand_points
+
+        return (
+            [Hand(points=_hand_points((270.0, 330.0), 30.0), presence=0.97)] if self.found else []
+        )
+
+
+def _pipe_with_hands(hands, **cfg):
+    cfg.setdefault("mask_mode", "soft")
+    cfg.setdefault("mouth_mask", False)
+    cfg.setdefault("occlusion_mask", False)
+    return SwapPipeline(
+        SwapConfig(color_matching=False, hand_protection=True, **cfg),
+        FakeDetector([face_at(300, 200, 0.9)]),
+        FakeEncoder(),
+        FakeBackend(),
+        hands=hands,
+    )
+
+
+def test_hand_protection_keeps_the_target_hand():
+    target = synthetic_image(400, 600, seed=9)
+    timer = StageTimer()
+    pipe = _pipe_with_hands(FakeHands())
+    identity = pipe.extract_identity(synthetic_image(seed=10), timer)
+    res = pipe.swap_target(identity, target, timer)
+    info = res.metadata["mask"]["hands"]
+    assert info["count"] == 1 and info["overlap"] is True
+    from tests.unit.test_hands import _hand_points
+
+    pts = _hand_points((270.0, 330.0), 30.0)
+    for i in (7, 11, 15):  # finger joints inside the swapped face area
+        x, y = np.round(pts[i]).astype(int)
+        assert np.abs(res.image[y, x].astype(int) - target[y, x].astype(int)).max() <= 1
+    # the face away from the hand is still swapped (fake swap inverts colours)
+    assert np.abs(res.image[170, 330].astype(int) - target[170, 330].astype(int)).max() > 30
+    assert {"hand_detection", "hand_protection"} <= set(timer.timings)
+
+
+def test_hand_protection_without_hands_changes_nothing():
+    target = synthetic_image(400, 600, seed=9)
+    timer = StageTimer()
+    plain = make_pipeline([face_at(300, 200, 0.9)], color_matching=False)
+    pipe = _pipe_with_hands(FakeHands(found=False))
+    identity = pipe.extract_identity(synthetic_image(seed=10), timer)
+    a = plain.swap_target(identity, target, timer).image
+    res = pipe.swap_target(identity, target, timer)
+    assert res.metadata["mask"]["hands"] == {"count": 0} and np.array_equal(res.image, a)
+
+
+def test_hand_protection_requires_the_model():
+    with pytest.raises(ConfigError):
+        _pipe_with_hands(None)

@@ -43,7 +43,11 @@ def test_repo_manifest_is_valid_and_complete():
     ids = {m.model_id for m in manifest.models}
     assert {"scrfd_10g_bnkps", "arcface_w600k_r50", "inswapper_128"} <= ids
     for entry in manifest.models:
-        assert entry.commercial_allowed is False and entry.distribution_allowed is False
+        # only verified-commercial weights (e.g. Apache-2.0) may allow commercial use/bundling
+        if entry.license_status != "VERIFIED_COMMERCIAL":
+            assert entry.commercial_allowed is False and entry.distribution_allowed is False
+    hands = next(m for m in manifest.models if m.model_id == "mediapipe_hand_landmarker")
+    assert hands.license_status == "VERIFIED_COMMERCIAL" and hands.format == "tflite_task"
 
 
 def test_checksum_ok_mismatch_missing(tmp_path):

@@ -15,12 +15,14 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+import cv2
 import numpy as np
 
 from localfaceswap.analysis.alignment import affine_scale, align_face, apply_affine
 from localfaceswap.analysis.detection import ScrfdDetector
 from localfaceswap.analysis.embedding import ArcFaceEncoder
 from localfaceswap.analysis.glasses_identity import GlassesIdentityCorrector
+from localfaceswap.analysis.hands import HandLandmarker, hand_mask
 from localfaceswap.analysis.landmarks import (
     EYEBROWS_106,
     INNER_MOUTH_106,
@@ -133,6 +135,26 @@ class FaceHints:
     color_filter: Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]] | None = None
 
 
+# Hands kept from the target only when they come within this share of the face size of
+# the face box; edge feather sigma as a share of the face size.
+HAND_FACE_MARGIN = 0.1
+HAND_FEATHER = 0.004
+
+
+def _keep_target(result: np.ndarray, target: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    """Paste ``target`` back where ``alpha`` > 0 (bounding box only)."""
+    ys, xs = np.nonzero(alpha > 1e-3)
+    if ys.size == 0:
+        return result
+    y0, y1 = int(np.min(ys)), int(np.max(ys)) + 1
+    x0, x1 = int(np.min(xs)), int(np.max(xs)) + 1
+    a = alpha[y0:y1, x0:x1, None]
+    out = result.copy()
+    mixed = target[y0:y1, x0:x1] * a + result[y0:y1, x0:x1] * (1.0 - a)
+    out[y0:y1, x0:x1] = np.clip(mixed + 0.5, 0, 255).astype(np.uint8)
+    return out
+
+
 class SwapPipeline:
     """Holds the loaded components; reused across calls (sessions created once)."""
 
@@ -146,6 +168,7 @@ class SwapPipeline:
         parser: FaceParser | None = None,
         restorer: FaceRestorer | None = None,
         glasses: GlassesIdentityCorrector | None = None,
+        hands: HandLandmarker | None = None,
     ) -> None:
         if needs_landmarks(config) and landmarker is None:
             raise ConfigError("landmark mask / mouth mask require the 106-point landmark model")
@@ -159,6 +182,9 @@ class SwapPipeline:
                 raise ConfigError("glasses_correction needs source_cleanup 'analyze' or 'fill'")
             if glasses is None:
                 raise ConfigError("glasses_correction requires the glasses basis asset")
+        if config.hand_protection and hands is None:
+            raise ConfigError("hand_protection requires the mediapipe_hand_landmarker model")
+        self.hands = hands
         self.config = config
         self.glasses = glasses
         self.detector = detector
@@ -351,6 +377,10 @@ class SwapPipeline:
         shape_info: dict[str, Any] = {}
         morph_roi: tuple[int, int, int, int] | None = None
         reshape = hints.reshape if hints.reshape is not None else cfg.face_shape_morph > 0
+        hand_alpha, hand_info = self._hands(original_target, face, timer)
+        if hand_alpha is not None and reshape:
+            reshape = False  # the jaw morph would drag fingers lying on the face
+            hand_info["morph_skipped"] = True
         if reshape and identity.shape is not None and points is not None:
             with timer.stage("face_shape_morph"):
                 desired, shape_info = target_contour(
@@ -491,6 +521,11 @@ class SwapPipeline:
                 max(roi[3], morph_roi[3]),
             )
             mask_info["face_shape"] = shape_info
+        if hand_alpha is not None:
+            with timer.stage("hand_protection"):
+                result = _keep_target(result, original_target, hand_alpha)
+        if hand_info:
+            mask_info["hands"] = hand_info
         with timer.stage("output_validation"):
             checks = validate_output(result, original_target, roi)
         if cfg.debug_dir:
@@ -504,6 +539,32 @@ class SwapPipeline:
             + self._confidence_flags(face, "target"),
         }
         return TargetSwap(image=result, metadata=metadata)
+
+    def _hands(
+        self, target_rgb: np.ndarray, face: DetectedFace, timer: StageTimer
+    ) -> tuple[np.ndarray | None, dict[str, Any]]:
+        """Soft mask (image size) of hands overlapping the face, or None."""
+        if self.hands is None:
+            return None, {}
+        with timer.stage("hand_detection"):
+            x0f, y0f, x1f, y1f = (float(v) for v in face.bbox)
+            hands = self.hands.detect(target_rgb, (x0f, y0f, x1f, y1f))
+            silhouette = hand_mask(hands, target_rgb.shape[:2]) if hands else None
+        if silhouette is None:
+            return None, {"count": 0}
+        x0, y0, x1, y1 = (int(v) for v in face.bbox)
+        size = max(x1 - x0, y1 - y0, 1)
+        pad = int(HAND_FACE_MARGIN * size)
+        h, w = silhouette.shape
+        near = silhouette[max(y0 - pad, 0) : min(y1 + pad, h), max(x0 - pad, 0) : min(x1 + pad, w)]
+        info: dict[str, Any] = {"count": len(hands), "presence": [h_.presence for h_ in hands]}
+        if not near.any():
+            info["overlap"] = False
+            return None, info
+        info["overlap"] = True
+        sigma = max(1.0, HAND_FEATHER * size)
+        alpha = cv2.GaussianBlur(silhouette.astype(np.float32), (0, 0), sigma)
+        return np.clip(alpha, 0.0, 1.0), info
 
     def _lip_color(
         self,

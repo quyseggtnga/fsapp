@@ -306,6 +306,15 @@ def doctor(
             )
         else:
             record("video (PyAV/FFmpeg)", "SKIP", "install the 'video' extra for `faceswap video`")
+        litert_version = _pkg("ai-edge-litert")
+        if litert_version:
+            record("hands (LiteRT)", "OK", f"ai-edge-litert {litert_version}")
+        else:
+            record(
+                "hands (LiteRT)",
+                "SKIP",
+                "install the 'hands' extra for quality.hand_protection (profile high)",
+            )
         try:
             output_dir.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=output_dir, prefix=".lfs-probe-"):

@@ -25,6 +25,7 @@ import numpy as np
 from localfaceswap.analysis.detection import ScrfdDetector
 from localfaceswap.analysis.embedding import ArcFaceEncoder
 from localfaceswap.analysis.glasses_identity import GlassesIdentityCorrector
+from localfaceswap.analysis.hands import HandLandmarker
 from localfaceswap.analysis.landmarks import Landmark106Detector
 from localfaceswap.analysis.parsing import FaceParser
 from localfaceswap.backends import get_backend_spec
@@ -56,6 +57,7 @@ DETECTOR_MODEL_ID = "scrfd_10g_bnkps"
 LANDMARK_MODEL_ID = "landmark_2d106"
 PARSER_MODEL_ID = "bisenet_resnet_18"
 GLASSES_BASIS_MODEL_ID = "glasses_basis_w600k_r50"
+HAND_MODEL_ID = "mediapipe_hand_landmarker"
 
 ImageInput = str | os.PathLike[str] | np.ndarray
 
@@ -72,6 +74,8 @@ def required_model_ids(config: SwapConfig) -> list[str]:
         ids.append(PARSER_MODEL_ID)
     if config.glasses_correction > 0:
         ids.append(GLASSES_BASIS_MODEL_ID)
+    if config.hand_protection:
+        ids.append(HAND_MODEL_ID)
     return ids
 
 
@@ -178,13 +182,18 @@ class FaceSwapper:
                     encoder_id=enc_entry.model_id,
                     contract=entry.input_contract,
                 )
+            hands = None
+            if cfg.hand_protection:
+                entry, path = self.registry.prepare(HAND_MODEL_ID)
+                entries.append(entry)
+                hands = HandLandmarker(str(path))
         except Exception:
             self.close()
             raise
         self._providers_requested = providers
         self._entries = entries
         self._pipeline = SwapPipeline(
-            cfg, detector, encoder, backend, landmarker, parser, restorer, glasses
+            cfg, detector, encoder, backend, landmarker, parser, restorer, glasses, hands
         )
         self.providers = backend.providers
         self.models = {m.model_id: _model_info(m) for m in entries}

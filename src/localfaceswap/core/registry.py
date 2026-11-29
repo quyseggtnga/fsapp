@@ -35,6 +35,7 @@ ModelRole = Literal[
     "restoration",
     "segmentation",
     "identity_correction",
+    "hand_landmarks",
 ]
 
 DEFAULT_MANIFEST_RELATIVE = Path("models") / "manifest.yaml"
@@ -51,7 +52,9 @@ class ModelEntry(BaseModel):
     source_archive_sha256: str | None = None
     sha256: str = Field(pattern=r"^[0-9a-fA-F]{64}$")
     file_path: str = Field(min_length=1)
-    format: Literal["onnx", "npz"]  # npz: numeric arrays only, loaded without pickle
+    # npz: numeric arrays only, loaded without pickle; tflite_task: MediaPipe zip bundle of
+    # TFLite models (run with LiteRT, no code execution)
+    format: Literal["onnx", "npz", "tflite_task"]
     input_contract: dict[str, Any]
     providers: list[str]
     weights_license: str = Field(min_length=1)

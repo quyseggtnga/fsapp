@@ -26,6 +26,7 @@ cpu = ["onnxruntime>=1.18"]
 cuda = ["onnxruntime-gpu>=1.18"]
 cli = ["typer>=0.12", "rich>=13.7"]
 video = ["av>=12"]
+hands = ["ai-edge-litert>=2.4"]  # quality.hand_protection (MediaPipe hand landmarks)
 dev = [
     "pytest>=8.0",
     "ruff>=0.5",
