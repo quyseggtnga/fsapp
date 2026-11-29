@@ -335,8 +335,52 @@ def test_swap_passes(providers, setting, resolution, expected_calls):
         assert np.abs(res.image[cy, cx].astype(int) - target[cy, cx].astype(int)).max() <= 3
 
 
+def test_lip_color_match_profiles():
+    from localfaceswap.config import load_config
+
+    assert load_config(env={}, profile="fast").lip_color_match == 0.0
+    for profile in ("balanced", "high"):
+        cfg = load_config(env={}, profile=profile)
+        assert cfg.lip_color_match == 1.0
+    assert load_config(env={}, profile="balanced", lip_color_match=0.0).lip_color_match == 0.0
+
+
 def test_every_profile_defaults_to_one_pass():
     from localfaceswap.config import load_config
 
     for profile in ("fast", "balanced", "high"):
         assert load_config(env={}, profile=profile).swap_passes == 1
+
+
+class SkinLipParser:
+    """Skin over the whole crop with a lip block (labels at parser resolution 256)."""
+
+    def labels(self, crop):
+        labels = np.ones((256, 256), np.int64)
+        labels[170:190, 100:156] = 12
+        return labels
+
+    def replaceable_mask(self, crop, labels=None):
+        return np.ones(crop.shape[:2], np.float32)
+
+
+def test_lip_match_runs_on_the_swapped_crop():
+    target = synthetic_image(400, 600, seed=7)
+    pipe = make_pipeline(
+        [face_at(300, 200, 0.9)],
+        parser=SkinLipParser(),
+        color_matching=False,
+        lip_color_match=1.0,
+    )
+    timer = StageTimer()
+    identity = pipe.extract_identity(synthetic_image(seed=8), timer)
+    res = pipe.swap_target(identity, target, timer)
+    info = res.metadata["mask"]["lip_color"]
+    assert info["applied"] is True and len(info["shift"]) == 3
+    assert "lip_color" in timer.timings
+    assert res.image.shape == target.shape
+
+
+def test_lip_match_requires_the_parser():
+    with pytest.raises(ConfigError):
+        make_pipeline([face_at(300, 200, 0.9)], lip_color_match=0.5)

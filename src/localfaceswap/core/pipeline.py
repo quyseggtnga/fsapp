@@ -29,7 +29,12 @@ from localfaceswap.analysis.landmarks import (
     mouth_open_ratio,
     quality_flags,
 )
-from localfaceswap.analysis.parsing import FaceParser, skin_map
+from localfaceswap.analysis.parsing import (
+    LIP_CLASSES,
+    FaceParser,
+    class_map,
+    skin_map,
+)
 from localfaceswap.analysis.source_prep import clean_source
 from localfaceswap.backends.base import FaceSwapBackend
 from localfaceswap.config import SwapConfig
@@ -44,6 +49,7 @@ from localfaceswap.processing.face_shape import (
     target_contour,
     warp_contour,
 )
+from localfaceswap.processing.lip_color import match_lip_color
 from localfaceswap.processing.masks import generate_mask, landmark_mask
 from localfaceswap.processing.quality import validate_output
 from localfaceswap.processing.restoration import FaceRestorer
@@ -62,6 +68,15 @@ def needs_landmarks(config: SwapConfig) -> bool:
         or config.mouth_mask
         or config.enhancement
         or config.face_shape_morph > 0
+    )
+
+
+def needs_parser(config: SwapConfig) -> bool:
+    return (
+        config.occlusion_mask
+        or config.edge_guard == "parsing"
+        or config.source_cleanup != "off"
+        or config.lip_color_match > 0
     )
 
 
@@ -134,13 +149,10 @@ class SwapPipeline:
     ) -> None:
         if needs_landmarks(config) and landmarker is None:
             raise ConfigError("landmark mask / mouth mask require the 106-point landmark model")
-        if (
-            config.occlusion_mask
-            or config.edge_guard == "parsing"
-            or config.source_cleanup != "off"
-        ) and parser is None:
+        if needs_parser(config) and parser is None:
             raise ConfigError(
-                "occlusion_mask / edge_guard=parsing / source_cleanup require the face parser"
+                "occlusion_mask / edge_guard=parsing / source_cleanup / lip_color_match"
+                " require the face parser"
             )
         if config.glasses_correction > 0:
             if config.source_cleanup == "off":
@@ -436,6 +448,11 @@ class SwapPipeline:
                     swapped, color_params = match_color_lab(
                         swapped, aligned.crop, stats_mask, params_filter=hints.color_filter
                     )
+        if self.parser is not None and cfg.lip_color_match > 0:
+            with timer.stage("lip_color"):
+                swapped, mask_info["lip_color"] = self._lip_color(
+                    swapped, aligned.crop, aligned.valid_mask, labels
+                )
         with timer.stage("blending"):
             result = self.composer.compose(
                 target_rgb, swapped, aligned.inverse, mask, protect=protect
@@ -487,6 +504,22 @@ class SwapPipeline:
             + self._confidence_flags(face, "target"),
         }
         return TargetSwap(image=result, metadata=metadata)
+
+    def _lip_color(
+        self,
+        swapped: np.ndarray,
+        target_crop: np.ndarray,
+        valid: np.ndarray,
+        target_labels: np.ndarray | None,
+    ) -> tuple[np.ndarray, dict[str, Any]]:
+        """Lip colour matching on the swapped crop (lips parsed on both crops)."""
+        assert self.parser is not None
+        size = swapped.shape[:2][::-1]
+        if target_labels is None:
+            target_labels = self.parser.labels(target_crop)
+        lips_s = class_map(self.parser.labels(swapped), LIP_CLASSES, size, sigma=0) * valid > 0.5
+        lips_t = class_map(target_labels, LIP_CLASSES, size, sigma=0) * valid > 0.5
+        return match_lip_color(swapped, target_crop, lips_s, lips_t, self.config.lip_color_match)
 
     def _save_debug(self, aligned: np.ndarray, swapped: np.ndarray, mask: np.ndarray) -> None:
         """Opt-in debug artifacts (contain face crops; delete the folder after use)."""

@@ -31,12 +31,22 @@ EDGE_SIGMA = 1.5  # feathering at 256 px, before resizing to the crop
 # Classes treated as skin by the edge guard (skin, nose, neck): hair (17), hat (18),
 # ears (7/8), cloth (16) and background (0) are kept from the target around the face.
 GUARD_SKIN_CLASSES = (1, 10, 14)
+LIP_CLASSES = (12, 13)  # upper/lower lip (the inner mouth, 11, is not included)
 
 
 def skin_map(labels: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     """Soft skin/neck map (float32, ``size`` = (w, h)) from parser labels."""
-    skin = np.isin(labels, GUARD_SKIN_CLASSES).astype(np.float32)
-    soft = cv2.GaussianBlur(skin, (0, 0), EDGE_SIGMA)
+    return class_map(labels, GUARD_SKIN_CLASSES, size)
+
+
+def class_map(
+    labels: np.ndarray, classes: tuple[int, ...], size: tuple[int, int], sigma: float = EDGE_SIGMA
+) -> np.ndarray:
+    """Soft map (float32, ``size`` = (w, h)) of ``classes``; ``sigma=0`` gives a binary map."""
+    hit = np.isin(labels, classes).astype(np.float32)
+    if sigma <= 0:
+        return np.asarray(cv2.resize(hit, size, interpolation=cv2.INTER_NEAREST), np.float32)
+    soft = cv2.GaussianBlur(hit, (0, 0), sigma)
     return np.clip(cv2.resize(soft, size, interpolation=cv2.INTER_AREA), 0.0, 1.0).astype(
         np.float32
     )

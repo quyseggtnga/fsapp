@@ -213,6 +213,16 @@ the source identity stronger. Development set (50 pairs, balanced, CPU): identit
 4.1 -> 5.8 s; a few faces get slightly stronger contrast (GPU timing **not benchmarked**).
 Applies to images, batches and video. `metadata.target.mask.swap_passes` reports it.
 
+**Lip colour** (`quality.lip_color_match`, balanced/high: 1.0, fast: 0; the swapped crop
+is parsed once more, ~+0.2 s CPU): the swapped lips move towards the target's lip colour
+(lipstick kept, lips no longer tinted by the skin transfer). Bounded shift, feathered lip
+mask; skipped when either lip region is missing or the two disagree in size. Development
+set (50 pairs): lip colour dE76 to the target 8.3 -> 4.1, identity proxy -0.003; 2x
+upscaled targets (20 pairs): 7.5 -> 3.5. Video: applied per frame, not temporally smoothed
+(**not evaluated on video**). `metadata.target.mask.lip_color` reports it. A skin-tone
+evening step was evaluated and dropped: the swap's skin chroma was no blotchier than the
+target's (equal without restoration; GPEN adds a little).
+
 Individual switches (`quality.*`): `mask_mode` (`landmark|soft|ellipse`), `mouth_mask`,
 `mouth_open_threshold`, `occlusion_mask`, `blend_mode` (`two_band|alpha`), `swap_resolution`
 (`128|256|512|auto`, pixel boost = 4x/16x swap cost), `detail_transfer`, `enhancement`,

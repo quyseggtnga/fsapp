@@ -50,6 +50,8 @@ quality:
                               # global: bounded mean/std (used for video)
   swap_resolution: 128        # 256/512 = pixel boost (4x/16x InSwapper cost)
   swap_passes: 1              # 2 = re-swap the swapped crop (stronger identity, ~2x swap time)
+  # lip_color_match (balanced/high: 1.0, fast: 0): swapped lips take the target's lip
+  # colour (lipstick kept; bounded shift, skipped when the parser cannot find both lips).
   blend_mode: two_band
   detail_transfer: 0.0
   enhancement_blend: 0.8      # restored vs unrestored face mix

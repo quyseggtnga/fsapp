@@ -33,6 +33,7 @@ QualityProfile = Literal["fast", "balanced", "high"]
 MaskMode = Literal["landmark", "soft", "ellipse"]
 
 GLASSES_CORRECTION_DEFAULT = 1.5  # balanced/high (chosen on smoke+development, see README)
+LIP_COLOR_MATCH_DEFAULT = 1.0  # balanced/high (development A/B: lip dE 8.3 -> 4.1, see README)
 
 # Quality profile presets (docs/foundation_plan/04 section 3). Explicit settings win.
 PROFILE_PRESETS: dict[str, dict[str, Any]] = {
@@ -58,6 +59,7 @@ PROFILE_PRESETS: dict[str, dict[str, Any]] = {
         "edge_guard": "parsing",
         "source_cleanup": "analyze",
         "glasses_correction": GLASSES_CORRECTION_DEFAULT,
+        "lip_color_match": LIP_COLOR_MATCH_DEFAULT,
     },
     "high": {
         "mask_mode": "landmark",
@@ -69,6 +71,7 @@ PROFILE_PRESETS: dict[str, dict[str, Any]] = {
         "edge_guard": "parsing",
         "source_cleanup": "analyze",
         "glasses_correction": GLASSES_CORRECTION_DEFAULT,
+        "lip_color_match": LIP_COLOR_MATCH_DEFAULT,
         "face_shape_morph": 0.75,
     },
 }
@@ -124,6 +127,7 @@ YAML_MAPPING: dict[tuple[str, str], str] = {
     ("quality", "glasses_correction"): "glasses_correction",
     ("quality", "mouth_open_threshold"): "mouth_open_threshold",
     ("quality", "occlusion_mask"): "occlusion_mask",
+    ("quality", "lip_color_match"): "lip_color_match",
     ("quality", "enhancement"): "enhancement",
     ("quality", "enhancement_model"): "enhancement_model",
     ("quality", "enhancement_blend"): "enhancement_blend",
@@ -213,6 +217,9 @@ class SwapConfig(BaseModel):
     # Opt-in BiSeNet parsing (keep hair/hands/objects). Development A/B: +~9% time and
     # -0.05 identity proxy vs the landmark mask for little visible gain, so off by default.
     occlusion_mask: bool = False
+    # Moves the swapped lips' colour this fraction towards the target's lips (face parser,
+    # the swapped crop is parsed once more; balanced/high: 1.0). 0 = off.
+    lip_color_match: float = Field(default=0.0, ge=0.0, le=1.0)
 
     max_image_pixels: int = Field(default=40_000_000, ge=1)
     max_file_bytes: int = Field(default=64 * 1024 * 1024, ge=1)

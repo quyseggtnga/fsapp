@@ -35,6 +35,7 @@ from localfaceswap.core.pipeline import (
     StageTimer,
     SwapPipeline,
     needs_landmarks,
+    needs_parser,
 )
 from localfaceswap.core.registry import ModelEntry, ModelRegistry
 from localfaceswap.exceptions import FaceSwapError, ModelLoadError
@@ -59,10 +60,6 @@ GLASSES_BASIS_MODEL_ID = "glasses_basis_w600k_r50"
 ImageInput = str | os.PathLike[str] | np.ndarray
 
 
-def _needs_parser(config: SwapConfig) -> bool:
-    return config.occlusion_mask or config.edge_guard == "parsing" or config.source_cleanup != "off"
-
-
 def required_model_ids(config: SwapConfig) -> list[str]:
     """Model IDs that ``FaceSwapper(config)`` loads (used e.g. by ``faceswap models download``)."""
     spec = get_backend_spec(config.backend)
@@ -71,7 +68,7 @@ def required_model_ids(config: SwapConfig) -> list[str]:
         ids.append(LANDMARK_MODEL_ID)
     if config.enhancement:
         ids.append(config.enhancement_model)
-    if _needs_parser(config):
+    if needs_parser(config):
         ids.append(PARSER_MODEL_ID)
     if config.glasses_correction > 0:
         ids.append(GLASSES_BASIS_MODEL_ID)
@@ -167,7 +164,7 @@ class FaceSwapper:
                     blend=cfg.enhancement_blend,
                 )
             parser = None
-            if _needs_parser(cfg):
+            if needs_parser(cfg):
                 entry, path = self.registry.prepare(PARSER_MODEL_ID)
                 entries.append(entry)
                 parser = FaceParser(self._session(path, entry.model_id, providers))
