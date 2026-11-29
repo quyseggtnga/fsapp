@@ -46,7 +46,6 @@ PROFILE_PRESETS: dict[str, dict[str, Any]] = {
         "edge_guard": "off",
         "source_cleanup": "off",
         "glasses_correction": 0.0,
-        "swap_passes": 1,
     },
     "balanced": {
         "mask_mode": "landmark",
@@ -174,8 +173,8 @@ class SwapConfig(BaseModel):
     swap_resolution: Literal["auto", 128, 256, 512] = 128
     # InSwapper passes: 2 swaps the already swapped crop once more with the same identity
     # (stronger source identity; development A/B: identity proxy 0.784 -> 0.793, CPU time
-    # 4.1 -> 5.8 s). "auto": 2 when the swapper session runs on CUDA, 1 on CPU.
-    swap_passes: Literal["auto", 1, 2] = "auto"
+    # 4.1 -> 5.8 s). Default 1 on every provider; 2 is opt-in.
+    swap_passes: Literal[1, 2] = 1
     blend_mode: Literal["alpha", "two_band"] = "two_band"
     # Adds the target's fine texture where the swap was upscaled (off: restoration does
     # this better; useful with enhancement disabled).

@@ -306,18 +306,19 @@ class CountingBackend(FakeBackend):
 @pytest.mark.parametrize(
     ("providers", "setting", "resolution", "expected_calls"),
     [
-        (["CPUExecutionProvider"], "auto", 128, 1),
-        (["CUDAExecutionProvider", "CPUExecutionProvider"], "auto", 128, 2),
+        (["CPUExecutionProvider"], None, 128, 1),
+        (["CUDAExecutionProvider", "CPUExecutionProvider"], None, 128, 1),  # default: 1 on GPU too
         (["CPUExecutionProvider"], 2, 128, 2),
-        (["CUDAExecutionProvider"], 1, 128, 1),
-        (["CUDAExecutionProvider"], "auto", 256, 8),  # 2 passes x 4 pixel-boost sub-crops
+        (["CUDAExecutionProvider"], 2, 128, 2),
+        (["CUDAExecutionProvider"], 2, 256, 8),  # 2 passes x 4 pixel-boost sub-crops
     ],
 )
 def test_swap_passes(providers, setting, resolution, expected_calls):
     backend = CountingBackend(providers)
+    passes = {} if setting is None else {"swap_passes": setting}
     pipe = SwapPipeline(
         SwapConfig(mask_mode="soft", mouth_mask=False, color_matching=False,
-                   swap_passes=setting, swap_resolution=resolution),
+                   swap_resolution=resolution, **passes),
         FakeDetector([face_at(300, 200, 0.9)]),
         FakeEncoder(),
         backend,
@@ -334,9 +335,8 @@ def test_swap_passes(providers, setting, resolution, expected_calls):
         assert np.abs(res.image[cy, cx].astype(int) - target[cy, cx].astype(int)).max() <= 3
 
 
-def test_fast_profile_keeps_one_pass():
+def test_every_profile_defaults_to_one_pass():
     from localfaceswap.config import load_config
 
-    assert load_config(env={}, profile="fast").swap_passes == 1
-    assert load_config(env={}).swap_passes == "auto"
-    assert load_config(env={}, profile="high").swap_passes == "auto"
+    for profile in ("fast", "balanced", "high"):
+        assert load_config(env={}, profile=profile).swap_passes == 1

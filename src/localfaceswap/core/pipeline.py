@@ -216,15 +216,6 @@ class SwapPipeline:
         low = face.confidence < self.config.detection_threshold
         return [f"{role}_face_low_confidence"] if low else []
 
-    @property
-    def swap_passes(self) -> int:
-        """Configured InSwapper passes; "auto" = 2 when the swapper runs on CUDA, else 1."""
-        setting = self.config.swap_passes
-        if setting != "auto":
-            return int(setting)
-        providers = self.backend.providers
-        return 2 if providers and providers[0] == "CUDAExecutionProvider" else 1
-
     def run_swap(self, latent: np.ndarray, crop: np.ndarray, factor: int) -> np.ndarray:
         """Swap at native size, or as ``factor**2`` interleaved native sub-crops."""
         if factor == 1:
@@ -369,7 +360,7 @@ class SwapPipeline:
                 target_rgb, face.landmarks, backend.alignment_template() * factor, crop_size
             )
         with timer.stage("swap_inference"):
-            passes = self.swap_passes
+            passes = cfg.swap_passes
             swapped = aligned.crop
             for _ in range(passes):  # pass 2 re-swaps the swapped crop (stronger identity)
                 swapped = self.run_swap(identity.latent, swapped, factor)

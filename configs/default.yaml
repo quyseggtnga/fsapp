@@ -49,7 +49,7 @@ quality:
   color_mode: local           # local: target lighting/skin tone per region (seamless edges)
                               # global: bounded mean/std (used for video)
   swap_resolution: 128        # 256/512 = pixel boost (4x/16x InSwapper cost)
-  swap_passes: auto           # auto: 2 on CUDA (stronger identity), 1 on CPU (fast profile: 1)
+  swap_passes: 1              # 2 = re-swap the swapped crop (stronger identity, ~2x swap time)
   blend_mode: two_band
   detail_transfer: 0.0
   enhancement_blend: 0.8      # restored vs unrestored face mix
