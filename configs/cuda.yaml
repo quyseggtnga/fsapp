@@ -1,0 +1,13 @@
+# gpu_low_vram preset (docs/foundation_plan/05 section 13).
+# NOT TESTED: requires an environment with only `onnxruntime-gpu` installed (extra: cuda)
+# and a compatible NVIDIA driver/CUDA runtime. strict_provider prevents silent CPU fallback.
+runtime:
+  provider: cuda
+  threads: 0
+  strict_provider: true
+
+detection:
+  input_sizes: [320, 640]
+
+quality:
+  profile: balanced

@@ -1,0 +1,7 @@
+pair_id,source,target,category,source_face_index,target_face_index,expected,notes
+e01,../../.cache/datasets/ffhq/images1024x1024/45000/45838.png,../../.cache/datasets/ffhq_edgecases/multi_face.png,multiple_faces,0,1,ok,2 faces detected
+e02,../../.cache/datasets/ffhq/images1024x1024/45000/45838.png,../../.cache/datasets/ffhq_edgecases/large_canvas_small_face.png,large_image_small_face,0,,ok_or_face_not_found,12 MP
+e03,../../.cache/datasets/ffhq/images1024x1024/45000/45838.png,../../.cache/datasets/ffhq_edgecases/exif_rotated.jpg,exif_orientation,0,,ok,output must be upright 1024x1024
+e04,../../.cache/datasets/ffhq/images1024x1024/45000/45838.png,../../.cache/datasets/ffhq_edgecases/rgba.png,alpha_channel,0,,ok,alpha dropped with warning
+e05,../../.cache/datasets/ffhq/images1024x1024/45000/45838.png,../../.cache/datasets/ffhq_edgecases/no_face.png,no_face,0,,face_not_found,
+e06,../../.cache/datasets/ffhq/images1024x1024/45000/45838.png,../../.cache/datasets/ffhq_edgecases/corrupt.png,corrupt,0,,invalid_image,truncated PNG

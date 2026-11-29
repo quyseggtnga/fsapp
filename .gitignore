@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Model weights / cache (never commit restricted weights)
+.cache/
+*.onnx
+*.pth
+*.pt
+*.ckpt
+*.npz
+
+# Outputs, debug artifacts and benchmark results (may contain faces)
+outputs/
+debug/
+benchmarks/results/*_imgs/
+
+# Local test images (private, never published)
+test_img/
+
+# Notebooks / editors / OS
+.ipynb_checkpoints/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local environment
+.env
+
+#others
+docs/
+notebooks/

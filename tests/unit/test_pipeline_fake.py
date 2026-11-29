@@ -1,0 +1,278 @@
+"""Pipeline orchestration with fake components (no model weights needed)."""
+
+import numpy as np
+import pytest
+
+from localfaceswap.analysis.alignment import arcface_template
+from localfaceswap.config import SwapConfig
+from localfaceswap.core.pipeline import StageTimer, SwapPipeline
+from localfaceswap.exceptions import (
+    ConfigError,
+    FaceNotFoundError,
+    InvalidFaceSelectionError,
+)
+from tests.conftest import face_at, synthetic_image
+
+
+class FakeDetector:
+    def __init__(self, faces):
+        self.faces = faces
+
+    def detect(self, image):
+        return list(self.faces)
+
+
+class FakeEncoder:
+    def encode(self, image, face):
+        v = np.ones(512, np.float32)
+        return v / np.linalg.norm(v)
+
+
+class FakeBackend:
+    name = "fake"
+    model_id = "fake"
+    crop_size = 128
+    required_identity_encoder = "fake"
+    providers = ["CPUExecutionProvider"]
+
+    def alignment_template(self):
+        return arcface_template(128)
+
+    def prepare_identity(self, embedding):
+        return embedding.reshape(1, -1)
+
+    def swap(self, source_identity, target_face):
+        return (255 - target_face).astype(np.uint8)
+
+
+def make_pipeline(faces, landmarker=None, parser=None, restorer=None, **cfg):
+    """Static masks by default; landmark/mouth/occlusion tests pass fakes explicitly."""
+    if landmarker is None:
+        cfg.setdefault("mask_mode", "soft")
+        cfg.setdefault("mouth_mask", False)
+    if parser is None:
+        cfg.setdefault("occlusion_mask", False)
+    return SwapPipeline(
+        SwapConfig(**cfg),
+        FakeDetector(faces),
+        FakeEncoder(),
+        FakeBackend(),
+        landmarker,
+        parser,
+        restorer,
+    )
+
+
+def test_swap_preserves_size_and_background_and_inputs():
+    target = synthetic_image(400, 600, seed=1)
+    source = synthetic_image(300, 300, seed=2)
+    target_before, source_before = target.copy(), source.copy()
+    pipe = make_pipeline([face_at(300, 200, 0.9)])
+    timer = StageTimer()
+    identity = pipe.extract_identity(source, timer)
+    swapped = pipe.swap_target(identity, target, timer)
+    out = swapped.image
+    assert out.shape == target.shape and out.dtype == np.uint8
+    assert np.array_equal(target, target_before) and np.array_equal(source, source_before)
+    x0, y0, x1, y1 = swapped.metadata["face_roi"]
+    outside = np.ones(target.shape[:2], bool)
+    outside[y0:y1, x0:x1] = False
+    assert np.array_equal(out[outside], target[outside])
+    assert swapped.metadata["checks"]["outside_changed_pixels"] == 0
+    for stage in (
+        "source_detection",
+        "identity_extraction",
+        "target_detection",
+        "alignment",
+        "swap_inference",
+        "mask_generation",
+        "color_matching",
+        "blending",
+        "output_validation",
+    ):
+        assert stage in timer.timings
+
+
+def test_color_matching_disabled_skips_stage():
+    pipe = make_pipeline([face_at(300, 200, 0.9)], color_matching=False)
+    timer = StageTimer()
+    identity = pipe.extract_identity(synthetic_image(seed=3), timer)
+    pipe.swap_target(identity, synthetic_image(400, 600), timer)
+    assert "color_matching" not in timer.timings
+
+
+def test_face_not_found_and_invalid_index():
+    timer = StageTimer()
+    with pytest.raises(FaceNotFoundError):
+        make_pipeline([]).extract_identity(synthetic_image(), timer)
+    pipe = make_pipeline([face_at(300, 200, 0.9)], target_face_index=3)
+    identity = pipe.extract_identity(synthetic_image(), timer)
+    with pytest.raises(InvalidFaceSelectionError):
+        pipe.swap_target(identity, synthetic_image(400, 600), timer)
+
+
+def test_face_near_border_has_no_black_seam():
+    target = np.full((300, 300, 3), 200, np.uint8)
+    pipe = make_pipeline([face_at(20, 20, 0.8)], color_matching=False)
+    timer = StageTimer()
+    identity = pipe.extract_identity(synthetic_image(), timer)
+    out = pipe.swap_target(identity, target, timer).image
+    # Fake swap inverts the crop; the out-of-image (black) crop area maps outside the
+    # image, so no pixel may become darker than the inverted value 55.
+    assert out.min() >= 54
+
+
+def test_timer_records_on_exception():
+    timer = StageTimer()
+    with pytest.raises(RuntimeError), timer.stage("boom"):
+        raise RuntimeError("x")
+    assert "boom" in timer.timings
+
+
+def fake_106(cx, cy, r, mouth_gap):
+    """106 points: elliptical jaw contour, brows and an open/closed inner mouth."""
+    from localfaceswap.analysis.landmarks import EYEBROWS_106, JAW_CONTOUR_106
+
+    pts = np.tile(np.array([cx, cy], np.float32), (106, 1))
+    for i, idx in enumerate(JAW_CONTOUR_106):  # from left temple, under the chin, to right
+        a = np.pi * (1.0 - i / (len(JAW_CONTOUR_106) - 1))
+        pts[idx] = [cx + r * np.cos(a), cy + 0.2 * r + r * np.sin(a)]
+    for i, idx in enumerate(EYEBROWS_106):
+        pts[idx] = [cx - 0.6 * r + 1.2 * r * i / (len(EYEBROWS_106) - 1), cy - 0.45 * r]
+    my = cy + 0.5 * r
+    pts[52], pts[61] = [cx - 0.35 * r, my], [cx + 0.35 * r, my]
+    for (up, low), dx in zip(((66, 54), (62, 60), (70, 57)), (-0.15, 0.0, 0.15), strict=True):
+        pts[up] = [cx + dx * r, my - mouth_gap / 2]
+        pts[low] = [cx + dx * r, my + mouth_gap / 2]
+    pts[65], pts[69] = [cx - 0.3 * r, my], [cx + 0.3 * r, my]
+    return pts
+
+
+class FakeLandmarker:
+    def __init__(self, points):
+        self.points = points
+
+    def estimate(self, image, face):
+        return self.points.copy()
+
+
+class FakeParser:
+    """Marks a square in the crop as an occluder (not replaceable)."""
+
+    def labels(self, crop):
+        return None  # labels are only consumed by the real parser helpers
+
+    def replaceable_mask(self, crop, labels=None):
+        m = np.ones(crop.shape[:2], np.float32)
+        m[20:50, 20:50] = 0.0
+        return m
+
+
+def test_missing_optional_models_is_config_error():
+    with pytest.raises(ConfigError):
+        SwapPipeline(SwapConfig(), FakeDetector([]), FakeEncoder(), FakeBackend())
+
+
+def test_landmark_mouth_and_occlusion_masks_keep_target_pixels():
+    from localfaceswap.analysis.alignment import align_face, apply_affine
+
+    target = synthetic_image(400, 600, seed=5)
+    face = face_at(300, 200, 1.2)
+    pts = fake_106(300, 205, 70, mouth_gap=24)
+    pipe = make_pipeline(
+        [face], FakeLandmarker(pts), FakeParser(), color_matching=False, occlusion_mask=True
+    )
+    timer = StageTimer()
+    identity = pipe.extract_identity(synthetic_image(seed=6), timer)
+    res = pipe.swap_target(identity, target, timer)
+    out = res.image
+    assert res.metadata["mask"]["mouth_protected"] is True
+    assert {"landmarks", "occlusion_mask"} <= set(timer.timings)
+    # inner-mouth center keeps the target exactly (away from the feathered edge)
+    mx, my = 300, int(205 + 0.5 * 70)
+    assert np.array_equal(
+        out[my - 2 : my + 3, mx - 5 : mx + 6], target[my - 2 : my + 3, mx - 5 : mx + 6]
+    )
+    # occluder square (crop 20..50) keeps the target at its center
+    aligned = align_face(target, face.landmarks, arcface_template(128), 128)
+    ox, oy = apply_affine(aligned.inverse, np.array([[35.0, 35.0]]))[0].round().astype(int)
+    assert np.array_equal(out[oy, ox], target[oy, ox])
+    # and the face itself was swapped (fake swap inverts colors)
+    cx, cy = apply_affine(aligned.inverse, np.array([[64.0, 70.0]]))[0].round().astype(int)
+    assert np.abs(out[cy, cx].astype(int) - (255 - target[cy, cx].astype(int))).max() <= 3
+
+
+def test_closed_mouth_is_not_protected():
+    pts = fake_106(300, 205, 70, mouth_gap=1)
+    pipe = make_pipeline([face_at(300, 200, 1.2)], FakeLandmarker(pts), occlusion_mask=False)
+    timer = StageTimer()
+    identity = pipe.extract_identity(synthetic_image(seed=7), timer)
+    res = pipe.swap_target(identity, synthetic_image(400, 600, seed=8), timer)
+    assert res.metadata["mask"]["mouth_protected"] is False
+
+
+def test_pixel_boost_reassembles_sub_crops():
+    pipe = make_pipeline([face_at(300, 200, 0.9)], swap_resolution=256)
+    crop = synthetic_image(256, 256, seed=9)
+    boosted = pipe.run_swap(np.ones((1, 512), np.float32), crop, 2)
+    assert boosted.shape == crop.shape and np.array_equal(boosted, 255 - crop)
+    assert pipe.boost_factor(face_at(300, 200, 0.9)) == 2
+
+
+def test_auto_boost_rule_and_swap_resolution_metadata():
+    pipe = make_pipeline([face_at(300, 200, 3.0)], swap_resolution="auto", color_matching=False)
+    assert pipe.boost_factor(face_at(300, 200, 3.0)) == 2  # ~336 px face > 256
+    assert pipe.boost_factor(face_at(300, 200, 1.0)) == 1
+    timer = StageTimer()
+    identity = pipe.extract_identity(synthetic_image(seed=10), timer)
+    res = pipe.swap_target(identity, synthetic_image(600, 800, seed=11), timer)
+    assert res.metadata["mask"]["swap_resolution"] == 256
+
+
+class IdentityRestorer:
+    """Fake ONNX session for FaceRestorer: brightens the crop by a constant."""
+
+    def __init__(self, size):
+        from localfaceswap.runtime.onnx import TensorSpec
+
+        self.inputs = [TensorSpec("input", (1, 3, size, size), "tensor(float)")]
+        self.outputs = [TensorSpec("output", (1, 3, size, size), "tensor(float)")]
+        self.model_id = "fake_restorer"
+
+    @property
+    def input_names(self):
+        return ["input"]
+
+    def run(self, feeds, names=None):
+        return [np.clip(feeds["input"] + 0.2, -1, 1)]
+
+
+def test_restoration_stage_respects_mask_and_mouth_protection():
+    from localfaceswap.processing.restoration import FaceRestorer
+
+    restorer = FaceRestorer(IdentityRestorer(256), size=256, template="arcface_128_x2", blend=1.0)
+    target = synthetic_image(400, 600, seed=12)
+    face = face_at(300, 200, 1.2)
+    pts = fake_106(300, 205, 70, mouth_gap=24)
+    options = dict(color_matching=False, enhancement=True, enhancement_min_upscale=1.0)
+    pipe = make_pipeline([face], FakeLandmarker(pts), None, restorer=restorer, **options)
+    timer = StageTimer()
+    identity = pipe.extract_identity(synthetic_image(seed=13), timer)
+    res = pipe.swap_target(identity, target, timer)
+    assert "enhancement" in timer.timings and res.metadata["mask"]["enhancement"]
+    x0, y0, x1, y1 = res.metadata["face_roi"]
+    outside = np.ones(target.shape[:2], bool)
+    outside[y0:y1, x0:x1] = False
+    assert np.array_equal(res.image[outside], target[outside])
+    mx, my = 300, int(205 + 0.5 * 70)  # protected inner mouth keeps the target pixels
+    assert np.array_equal(
+        res.image[my - 2 : my + 3, mx - 4 : mx + 5], target[my - 2 : my + 3, mx - 4 : mx + 5]
+    )
+
+
+def test_restorer_contract_check():
+    from localfaceswap.exceptions import ModelLoadError
+    from localfaceswap.processing.restoration import FaceRestorer
+
+    with pytest.raises(ModelLoadError):
+        FaceRestorer(IdentityRestorer(256), size=512, template="ffhq_512", blend=0.8)

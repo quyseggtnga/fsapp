@@ -1,0 +1,202 @@
+"""Target face tracking with identity association.
+
+* Detection frames (every ``detection_interval`` frames, after a scene cut or when the
+  track is lost): the multi-scale detector runs and the target is re-associated by
+  ArcFace similarity to the *target* reference embedding captured at first acquisition.
+* Other frames: the 106-point landmark model re-estimates landmarks from the previous
+  frame's box (~ms instead of ~hundreds of ms for detection).
+* If no candidate matches the reference identity, the frame is left unchanged instead of
+  swapping a different person.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import numpy as np
+
+from localfaceswap.analysis.landmarks import Landmark106Detector, landmarks_valid
+from localfaceswap.config import SwapConfig, VideoConfig
+from localfaceswap.core.selection import select_face
+from localfaceswap.exceptions import FaceSelectionError
+from localfaceswap.types import DetectedFace
+
+# 106-point indices matching SCRFD's 5 points (left eye, right eye, nose, mouth L/R);
+# measured on 30 FFHQ faces: mean error 4-6% of the inter-ocular distance.
+FIVE_FROM_106 = [38, 88, 86, 52, 61]
+MAX_IDENTITY_CANDIDATES = 3
+# Re-detection without an ArcFace check: exactly one face overlaps the predicted box at
+# least this much and no other face overlaps it at all (no crossing / ambiguity).
+CONFIDENT_IOU = 0.5
+# A face already rejected at (about) the same place is not re-embedded until the next
+# scheduled detection.
+REJECTED_IOU = 0.5
+
+
+@dataclass
+class TrackUpdate:
+    face: DetectedFace | None
+    points: np.ndarray | None
+    detected: bool
+    reacquired: bool
+    event: str
+    identity_similarity: float | None = None
+
+
+def five_points(points106: np.ndarray) -> np.ndarray:
+    return np.asarray(points106[FIVE_FROM_106], dtype=np.float32)
+
+
+def _iou(a: tuple[float, ...], b: tuple[float, ...]) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _points_box(points: np.ndarray) -> tuple[float, float, float]:
+    """(center_x, center_y, size) of the landmark bounding box."""
+    lo, hi = points.min(axis=0), points.max(axis=0)
+    return float((lo[0] + hi[0]) / 2), float((lo[1] + hi[1]) / 2), float(max(hi - lo))
+
+
+def _iod(points106: np.ndarray) -> float:
+    five = five_points(points106)
+    return float(np.linalg.norm(five[1] - five[0]))
+
+
+class TargetTracker:
+    def __init__(
+        self,
+        detect: Callable[[np.ndarray], list[DetectedFace]],
+        embed: Callable[[np.ndarray, DetectedFace], np.ndarray],
+        landmarker: Landmark106Detector,
+        swap_config: SwapConfig,
+        video_config: VideoConfig,
+    ) -> None:
+        self._detect = detect
+        self._embed = embed
+        self._landmarker = landmarker
+        self._swap_cfg = swap_config
+        self._video_cfg = video_config
+        self.reference: np.ndarray | None = None  # target identity (in memory only)
+        self.active = False
+        self._points: np.ndarray | None = None
+        self._box_model = (0.0, 0.0, 1.0)  # detector box relative to the landmark box
+        self._confidence = 0.0
+        self._last_detection = -(10**9)
+        self._rejected: list[tuple[int, int, int, int]] = []
+        self._rejected_at = -(10**9)
+
+    def reset(self, scene_cut: bool = False) -> None:
+        """Drop the spatial track; the target identity is kept.
+
+        On a scene cut the cache of rejected (non-target) faces is cleared as well.
+        """
+        self.active = False
+        self._points = None
+        if scene_cut:
+            self._rejected = []
+            self._rejected_at = -(10**9)
+
+    def update(self, rgb: np.ndarray, index: int, force_detect: bool = False) -> TrackUpdate:
+        due = index - self._last_detection >= self._video_cfg.detection_interval
+        if self.active and not force_detect and not due:
+            tracked = self._track(rgb)
+            if tracked is not None:
+                return tracked
+        return self._detect_and_associate(rgb, index)
+
+    # ------------------------------------------------------------------ internals
+    def _box_from_points(self, points: np.ndarray) -> tuple[int, int, int, int]:
+        cx, cy, size = _points_box(points)
+        ox, oy, ratio = self._box_model
+        bcx, bcy, half = cx + ox * size, cy + oy * size, ratio * size / 2
+        return int(bcx - half), int(bcy - half), int(bcx + half), int(bcy + half)
+
+    def _face(self, points: np.ndarray, bbox: tuple[int, int, int, int]) -> DetectedFace:
+        return DetectedFace(bbox=bbox, landmarks=five_points(points), confidence=self._confidence)
+
+    def _track(self, rgb: np.ndarray) -> TrackUpdate | None:
+        assert self._points is not None
+        box = self._box_from_points(self._points)
+        probe = DetectedFace(bbox=box, landmarks=five_points(self._points), confidence=1.0)
+        points = self._landmarker.estimate(rgb, probe)
+        jump = float(np.abs(points - self._points).mean()) / max(_iod(self._points), 1e-6)
+        face = self._face(points, self._box_from_points(points))
+        if jump > self._video_cfg.max_landmark_jump or not landmarks_valid(face):
+            return None  # fall back to detection on this frame
+        self._points = points
+        return TrackUpdate(face, points, detected=False, reacquired=False, event="tracked")
+
+    def _detect_and_associate(self, rgb: np.ndarray, index: int) -> TrackUpdate:
+        self._last_detection = index
+        was_active = self.active
+        faces = self._detect(rgb)
+        if not faces:
+            self.reset()
+            return TrackUpdate(None, None, detected=True, reacquired=False, event="no_face")
+        similarity: float | None = None
+        if self.reference is None:
+            try:
+                _, chosen = select_face(
+                    faces,
+                    mode=self._swap_cfg.face_selection,
+                    index=self._swap_cfg.target_face_index,
+                    image_hw=rgb.shape[:2],
+                    role="target",
+                )
+            except FaceSelectionError:
+                return TrackUpdate(
+                    None, None, detected=True, reacquired=False, event="selection_pending"
+                )
+            self.reference = self._embed(rgb, chosen)
+            event = "acquired"
+        else:
+            candidates = list(faces)
+            match: DetectedFace | None = None
+            if was_active and self._points is not None:
+                predicted = self._box_from_points(self._points)
+                candidates.sort(key=lambda f: -_iou(f.bbox, predicted))
+                overlaps = [_iou(f.bbox, predicted) for f in candidates]
+                if overlaps[0] >= CONFIDENT_IOU and all(o == 0.0 for o in overlaps[1:]):
+                    match = candidates[0]  # unambiguous continuation of the track
+            if match is None:
+                recent = index - self._rejected_at < self._video_cfg.detection_interval
+                for face in candidates[:MAX_IDENTITY_CANDIDATES]:
+                    if recent and any(_iou(face.bbox, r) >= REJECTED_IOU for r in self._rejected):
+                        continue
+                    sim = float(np.dot(self.reference, self._embed(rgb, face)))
+                    if sim >= self._video_cfg.identity_threshold:
+                        match, similarity = face, sim
+                        break
+            if match is None:
+                if not (index - self._rejected_at < self._video_cfg.detection_interval):
+                    self._rejected_at = index
+                self._rejected = [f.bbox for f in candidates]
+                self.reset()
+                return TrackUpdate(
+                    None, None, detected=True, reacquired=False, event="identity_rejected"
+                )
+            chosen = match
+            event = "redetected" if was_active else "reacquired"
+        points = self._landmarker.estimate(rgb, chosen)
+        pcx, pcy, psize = _points_box(points)
+        dcx = (chosen.bbox[0] + chosen.bbox[2]) / 2
+        dcy = (chosen.bbox[1] + chosen.bbox[3]) / 2
+        dsize = max(chosen.width, chosen.height)
+        psize = max(psize, 1e-6)
+        self._box_model = ((dcx - pcx) / psize, (dcy - pcy) / psize, dsize / psize)
+        self._confidence = chosen.confidence
+        self._points = points
+        self.active = True
+        return TrackUpdate(
+            self._face(points, chosen.bbox),
+            points,
+            detected=True,
+            reacquired=not was_active,
+            event=event,
+            identity_similarity=similarity,
+        )

@@ -1,0 +1,13 @@
+# Quality-first: "high" profile = balanced + BiSeNet occlusion mask + GPEN-512 restoration.
+# Development A/B (50 pairs, this CPU): ~2x the time of balanced and a larger identity
+# drift (proxy -0.06 vs -0.01), so it is opt-in only.
+runtime:
+  provider: cpu
+  strict_provider: true
+
+detection:
+  input_sizes: [320, 640]
+  confidence_threshold: 0.5
+
+quality:
+  profile: high

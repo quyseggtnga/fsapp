@@ -1,0 +1,80 @@
+# Default configuration (docs/foundation_plan/02 section 10).
+# Thresholds are initial values that still need calibration; they are not benchmarked.
+application:
+  mode: image
+  output_format: png
+  max_image_pixels: 40000000
+  max_file_bytes: 67108864
+  provenance_metadata: true
+
+runtime:
+  provider: cpu
+  threads: 0            # 0 = ONNX Runtime default; tune with `faceswap benchmark`
+  strict_provider: true
+
+detection:
+  input_sizes: [320, 640]  # multi-scale: 640 misses close-ups, 320 misses small faces in large images
+  confidence_threshold: 0.6
+  nms_threshold: 0.4
+  selection: index      # faces are ordered by size: index 0 = largest face
+
+swap:
+  backend: inswapper
+  preserve_target_resolution: true
+
+quality:
+  # fast:     ellipse mask, no color matching, no restoration
+  # balanced: landmark mask + inner mouth + color + two-band blend + GPEN-256 restoration
+  # high:     balanced + BiSeNet occlusion + GPEN-512 (slower, more identity drift)
+  profile: balanced
+  # mask_mode / color_matching / mouth_mask / occlusion_mask / enhancement /
+  # enhancement_model / face_shape_morph come from the profile; setting them here
+  # overrides the profile. face_shape_morph (balanced/high: 0.75) moves the target jaw
+  # toward the source face shape; lower it (e.g. 0.5) for busy backgrounds next to the jaw.
+  face_shape_max_shift: 0.12  # per-point limit (fraction of the canonical face crop)
+  # edge_guard (balanced/high: parsing, fast: off): around the face core the swap only
+  # replaces skin; hair, fringes, hats and background stay from the target.
+  #   color   = per-face skin colour model (free)
+  #   parsing = colour + BiSeNet skin/neck classes (also catches blond hair, ~+0.4 s)
+  # source_cleanup (balanced/high: analyze, fast: off): source glasses/hair/objects.
+  #   analyze = report + warnings (sunglasses, hair over eyes/face), no pixel change
+  #   fill    = also fill frames/hair/objects (membrane fill, tight frame mask) before
+  #             encoding; ~+0.06 s, identity ~= analyze (-0.005 cos measured), opt-in
+  # glasses_correction (balanced/high: 1.5, fast: 0): source wearing glasses -> remove the
+  # "glasses" part of the source identity embedding (no ghost frames, no pixel changes).
+  # Range 0-3; above ~2 it over-corrects. Needs models: glasses_basis_w600k_r50.
+  mouth_open_threshold: 0.08
+  feather_strength: 0.12
+  color_mode: local           # local: target lighting/skin tone per region (seamless edges)
+                              # global: bounded mean/std (used for video)
+  swap_resolution: 128        # 256/512 = pixel boost (4x/16x InSwapper cost)
+  blend_mode: two_band
+  detail_transfer: 0.0
+  enhancement_blend: 0.8      # restored vs unrestored face mix
+  enhancement_min_upscale: 1.5  # restore only faces upscaled > 1.5x from the swap crop
+
+models:
+  manifest: models/manifest.yaml
+  cache_dir: .cache/models
+  license_usage: research
+
+logging:
+  level: INFO
+  log_personal_data: false
+
+video:
+  detection_interval: 5     # detector every N frames; 106-point landmarks track in between
+  identity_threshold: 0.3   # ArcFace similarity to re-associate the tracked target person
+  max_landmark_jump: 0.5    # landmark jump (inter-ocular distances) that forces re-detection
+  scene_cut_threshold: 0.6  # HSV histogram correlation below this = scene cut
+  smoothing: true           # One Euro filter on landmarks (reset at cuts)
+  smoothing_min_cutoff: 1.5
+  smoothing_beta: 5.0
+  color_smoothing: 0.8      # EMA weight of past color-correction parameters
+  mouth_close_ratio: 0.75   # mouth mask hysteresis (off threshold = on * ratio)
+  queue_size: 4             # bounded decode/encode queues (frames)
+  crf: 18                   # H.264 quality
+  preset: medium
+  encoder_threads: 2
+  enhancement: false        # per-frame restoration (+0.3-3 s/frame on CPU)
+  face_shape_morph: false   # per-frame face-shape morph (not temporally smoothed yet)

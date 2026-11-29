@@ -1,0 +1,490 @@
+"""Image swap orchestration.
+
+validate -> load/orient -> detect/select -> encode source identity -> align target ->
+swap inference -> mask -> color correction -> inverse warp/composite -> validate.
+The pipeline never mutates caller arrays and only modifies the face ROI.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from localfaceswap.analysis.alignment import affine_scale, align_face, apply_affine
+from localfaceswap.analysis.detection import ScrfdDetector
+from localfaceswap.analysis.embedding import ArcFaceEncoder
+from localfaceswap.analysis.glasses_identity import GlassesIdentityCorrector
+from localfaceswap.analysis.landmarks import (
+    EYEBROWS_106,
+    INNER_MOUTH_106,
+    JAW_CONTOUR_106,
+    Landmark106Detector,
+    mouth_open_ratio,
+    quality_flags,
+)
+from localfaceswap.analysis.parsing import FaceParser, skin_map
+from localfaceswap.analysis.source_prep import clean_source
+from localfaceswap.backends.base import FaceSwapBackend
+from localfaceswap.config import SwapConfig
+from localfaceswap.core.selection import select_face, sort_faces
+from localfaceswap.exceptions import ConfigError, InferenceError
+from localfaceswap.io.images import write_image_atomic
+from localfaceswap.processing.blending import AlphaComposer, warped_roi
+from localfaceswap.processing.colors import match_color_lab, match_color_local
+from localfaceswap.processing.face_shape import (
+    FaceShape,
+    describe_shape,
+    target_contour,
+    warp_contour,
+)
+from localfaceswap.processing.masks import generate_mask, landmark_mask
+from localfaceswap.processing.quality import validate_output
+from localfaceswap.processing.restoration import FaceRestorer
+from localfaceswap.processing.skin import guard_mask, local_color_weights, outward_gate
+from localfaceswap.types import DetectedFace
+
+logger = logging.getLogger(__name__)
+
+# share of the source face labelled as glasses above which the identity is corrected
+GLASSES_GATE = 0.02
+
+
+def needs_landmarks(config: SwapConfig) -> bool:
+    return config.source_cleanup != "off" or (
+        config.mask_mode == "landmark"
+        or config.mouth_mask
+        or config.enhancement
+        or config.face_shape_morph > 0
+    )
+
+
+class StageTimer:
+    """Accumulates per-stage wall time in milliseconds (recorded even on failure)."""
+
+    def __init__(self) -> None:
+        self.timings: dict[str, float] = {}
+
+    @contextmanager
+    def stage(self, name: str) -> Iterator[None]:
+        started = time.perf_counter()
+        try:
+            yield
+        finally:
+            elapsed = (time.perf_counter() - started) * 1000.0
+            self.timings[name] = round(self.timings.get(name, 0.0) + elapsed, 3)
+
+
+@dataclass
+class SourceIdentity:
+    """Source identity prepared for a specific backend (kept in memory only)."""
+
+    latent: np.ndarray = field(repr=False)
+    embedding: np.ndarray = field(repr=False)
+    face_index: int
+    face_bbox: tuple[int, int, int, int]
+    confidence: float
+    num_faces: int
+    warnings: list[str]
+    shape: FaceShape | None = field(default=None, repr=False)
+    cleanup: dict[str, Any] | None = None
+
+
+@dataclass
+class TargetSwap:
+    image: np.ndarray
+    metadata: dict[str, Any]
+
+
+@dataclass
+class FaceHints:
+    """Optional per-face inputs from callers that keep temporal state (video).
+
+    ``points106``: (smoothed) 106-point landmarks to use instead of re-estimating.
+    ``mouth_open``: mouth-protection decision (e.g. with hysteresis) overriding the threshold.
+    ``color_filter``: maps per-frame (std_ratio, mean_shift) to the applied values.
+    """
+
+    points106: np.ndarray | None = None
+    mouth_open: bool | None = None
+    enhance: bool | None = None  # override config.enhancement (video default: off)
+    reshape: bool | None = None  # override face_shape_morph > 0 (video default: off)
+    color_filter: Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]] | None = None
+
+
+class SwapPipeline:
+    """Holds the loaded components; reused across calls (sessions created once)."""
+
+    def __init__(
+        self,
+        config: SwapConfig,
+        detector: ScrfdDetector,
+        encoder: ArcFaceEncoder,
+        backend: FaceSwapBackend,
+        landmarker: Landmark106Detector | None = None,
+        parser: FaceParser | None = None,
+        restorer: FaceRestorer | None = None,
+        glasses: GlassesIdentityCorrector | None = None,
+    ) -> None:
+        if needs_landmarks(config) and landmarker is None:
+            raise ConfigError("landmark mask / mouth mask require the 106-point landmark model")
+        if (
+            config.occlusion_mask
+            or config.edge_guard == "parsing"
+            or config.source_cleanup != "off"
+        ) and parser is None:
+            raise ConfigError(
+                "occlusion_mask / edge_guard=parsing / source_cleanup require the face parser"
+            )
+        if config.glasses_correction > 0:
+            if config.source_cleanup == "off":
+                raise ConfigError("glasses_correction needs source_cleanup 'analyze' or 'fill'")
+            if glasses is None:
+                raise ConfigError("glasses_correction requires the glasses basis asset")
+        self.config = config
+        self.glasses = glasses
+        self.detector = detector
+        self.encoder = encoder
+        self.backend = backend
+        self.landmarker = landmarker
+        self.parser = parser
+        self.restorer = restorer
+        self.composer = AlphaComposer(
+            two_band=config.blend_mode == "two_band", detail_transfer=config.detail_transfer
+        )
+        self._static_masks: dict[int, np.ndarray] = {}
+        self._debug_counter = 0
+
+    def _static_mask(self, crop_size: int) -> np.ndarray:
+        if crop_size not in self._static_masks:
+            self._static_masks[crop_size] = generate_mask(
+                self.config.mask_mode, crop_size, self.config.feather_strength
+            )
+        return self._static_masks[crop_size]
+
+    def boost_factor(self, face: DetectedFace) -> int:
+        """Pixel-boost factor (1, 2 or 4) for this face."""
+        native = self.backend.crop_size
+        setting = self.config.swap_resolution
+        if setting == "auto":
+            return 2 if min(face.width, face.height) > 2 * native else 1
+        return max(1, int(setting) // native)
+
+    def _morph_gate(
+        self, image: np.ndarray, face: DetectedFace, points: np.ndarray, timer: StageTimer
+    ) -> Callable[[np.ndarray, np.ndarray], np.ndarray] | None:
+        """Outward-move gate: colour skin model, plus BiSeNet skin/neck classes in
+        ``parsing`` mode (only computed when some point still wants to move outward)."""
+        mode = self.config.edge_guard
+        if mode == "off":
+            return None
+        colour_gate = outward_gate(image, points)
+        if mode != "parsing" or self.parser is None:
+            return colour_gate
+        parser = self.parser
+        center = np.asarray(points, dtype=np.float64)[JAW_CONTOUR_106].mean(axis=0)
+        size = self.backend.crop_size
+
+        def gate(start: np.ndarray, end: np.ndarray) -> np.ndarray:
+            factors = colour_gate(start, end) if colour_gate is not None else np.ones(len(start))
+            move = end - start
+            outward = (np.einsum("ij,ij->i", move, start - center) > 0) & (factors > 0.05)
+            outward &= np.linalg.norm(move, axis=1) >= 0.5
+            if not outward.any():
+                return factors
+            with timer.stage("face_parsing"):
+                pre = align_face(image, face.landmarks, self.backend.alignment_template(), size)
+                skin = skin_map(parser.labels(pre.crop), (size, size))
+            steps = np.array([0.25, 0.5, 0.75, 1.0, 1.25])
+            for i in np.flatnonzero(outward):
+                path = start[i] + move[i] * steps[:, None]
+                crop_pts = np.clip(np.round(apply_affine(pre.forward, path)), 0, size - 1)
+                ys, xs = crop_pts[:, 1].astype(int), crop_pts[:, 0].astype(int)
+                factors[i] = min(float(factors[i]), float(skin[ys, xs].min()))
+            return factors
+
+        return gate
+
+    def run_swap(self, latent: np.ndarray, crop: np.ndarray, factor: int) -> np.ndarray:
+        """Swap at native size, or as ``factor**2`` interleaved native sub-crops."""
+        if factor == 1:
+            return self.backend.swap(latent, crop)
+        out = np.empty_like(crop)
+        for i in range(factor):
+            for j in range(factor):
+                sub = np.ascontiguousarray(crop[i::factor, j::factor])
+                out[i::factor, j::factor] = self.backend.swap(latent, sub)
+        return out
+
+    def detect(self, image_rgb: np.ndarray) -> list[DetectedFace]:
+        return sort_faces(self.detector.detect(image_rgb))
+
+    def extract_identity(self, source_rgb: np.ndarray, timer: StageTimer) -> SourceIdentity:
+        cfg = self.config
+        with timer.stage("source_detection"):
+            faces = self.detect(source_rgb)
+            idx, face = select_face(
+                faces,
+                mode=cfg.face_selection,
+                index=cfg.source_face_index,
+                image_hw=source_rgb.shape[:2],
+                role="source",
+            )
+        points = None
+        if self.landmarker is not None and (
+            cfg.face_shape_morph > 0 or cfg.source_cleanup != "off"
+        ):
+            with timer.stage("source_landmarks"):
+                points = self.landmarker.estimate(source_rgb, face)
+        prep = None
+        warnings = quality_flags(face, "source")
+        if cfg.source_cleanup != "off" and self.parser is not None and points is not None:
+            with timer.stage("source_cleanup"):
+                prep = clean_source(
+                    source_rgb, face, points, self.parser, fill=cfg.source_cleanup == "fill"
+                )
+            warnings += prep.warnings
+        with timer.stage("identity_extraction"):
+            if prep is not None and prep.modified:
+                embedding = self.encoder.encode_aligned(prep.embedding_crop())
+            else:
+                embedding = self.encoder.encode(source_rgb, face)
+            glasses_info = None
+            if (
+                self.glasses is not None
+                and cfg.glasses_correction > 0
+                and prep is not None
+                and prep.classes.get("glasses", 0.0) >= GLASSES_GATE
+            ):
+                embedding, glasses_info = self.glasses.correct(embedding, cfg.glasses_correction)
+            latent = self.backend.prepare_identity(embedding)
+        shape = None
+        if cfg.face_shape_morph > 0 and points is not None:
+            shape = describe_shape(points, face.landmarks)
+            if prep is not None:
+                shape = replace(shape, reliability=prep.contour_reliability)
+        return SourceIdentity(
+            latent=latent,
+            embedding=embedding,
+            face_index=idx,
+            face_bbox=face.bbox,
+            confidence=round(face.confidence, 4),
+            num_faces=len(faces),
+            warnings=warnings,
+            shape=shape,
+            cleanup=None
+            if prep is None
+            else {
+                "mode": cfg.source_cleanup,
+                "occluded_fraction": round(prep.occluded_fraction, 4),
+                "filled_fraction": round(prep.filled_fraction, 4),
+                "contour_reliability": round(prep.contour_reliability, 3),
+                "classes": prep.classes,
+                **({"glasses_correction": glasses_info} if glasses_info else {}),
+            },
+        )
+
+    def swap_target(
+        self, identity: SourceIdentity, target_rgb: np.ndarray, timer: StageTimer
+    ) -> TargetSwap:
+        cfg = self.config
+        with timer.stage("target_detection"):
+            faces = self.detect(target_rgb)
+            idx, face = select_face(
+                faces,
+                mode=cfg.face_selection,
+                index=cfg.target_face_index,
+                image_hw=target_rgb.shape[:2],
+                role="target",
+            )
+        swap = self.swap_face(identity, target_rgb, face, timer)
+        swap.metadata.update(
+            {
+                "target_face_index": idx,
+                "target_num_faces": len(faces),
+                "target_face_bbox": list(face.bbox),
+                "target_face_confidence": round(face.confidence, 4),
+            }
+        )
+        return swap
+
+    def swap_face(
+        self,
+        identity: SourceIdentity,
+        target_rgb: np.ndarray,
+        face: DetectedFace,
+        timer: StageTimer,
+        hints: FaceHints | None = None,
+    ) -> TargetSwap:
+        """Swap one already-selected face (shared by image and video paths)."""
+        cfg = self.config
+        backend = self.backend
+        hints = hints or FaceHints()
+        points = hints.points106
+        if points is None and self.landmarker is not None and needs_landmarks(cfg):
+            with timer.stage("landmarks"):
+                points = self.landmarker.estimate(target_rgb, face)
+        original_target = target_rgb
+        shape_info: dict[str, Any] = {}
+        morph_roi: tuple[int, int, int, int] | None = None
+        reshape = hints.reshape if hints.reshape is not None else cfg.face_shape_morph > 0
+        if reshape and identity.shape is not None and points is not None:
+            with timer.stage("face_shape_morph"):
+                desired, shape_info = target_contour(
+                    points,
+                    face.landmarks,
+                    identity.shape,
+                    cfg.face_shape_morph,
+                    cfg.face_shape_max_shift,
+                    gate=self._morph_gate(target_rgb, face, points, timer),
+                )
+                if shape_info["strength"] > 0 and shape_info["max_shift_px"] >= 0.5:
+                    target_rgb, morph_roi = warp_contour(target_rgb, points, desired)
+                    points = points.copy()
+                    points[JAW_CONTOUR_106] = desired
+        factor = self.boost_factor(face)
+        crop_size = backend.crop_size * factor
+        with timer.stage("alignment"):
+            aligned = align_face(
+                target_rgb, face.landmarks, backend.alignment_template() * factor, crop_size
+            )
+        with timer.stage("swap_inference"):
+            swapped = self.run_swap(identity.latent, aligned.crop, factor)
+            if swapped.shape != aligned.crop.shape or swapped.dtype != np.uint8:
+                raise InferenceError("backend returned a crop with unexpected shape/dtype")
+        protect: list[np.ndarray] = []
+        mask_info: dict[str, Any] = {"mode": cfg.mask_mode, "swap_resolution": crop_size}
+        with timer.stage("mask_generation"):
+            if cfg.mask_mode != "landmark":
+                mask = self._static_mask(crop_size)
+            else:
+                assert points is not None
+                mask = landmark_mask(
+                    apply_affine(aligned.forward, points),
+                    JAW_CONTOUR_106,
+                    EYEBROWS_106,
+                    crop_size,
+                    cfg.feather_strength,
+                )
+            labels = None
+            if self.parser is not None and (cfg.occlusion_mask or cfg.edge_guard == "parsing"):
+                with timer.stage("face_parsing"):
+                    labels = self.parser.labels(aligned.crop)
+            stats_base = mask  # colour statistics use the unguarded face mask
+            if cfg.edge_guard != "off" and points is not None:
+                parsed = None
+                if cfg.edge_guard == "parsing" and labels is not None:
+                    parsed = skin_map(labels, aligned.crop.shape[:2][::-1])
+                mask = guard_mask(
+                    mask,
+                    aligned.crop,
+                    apply_affine(aligned.forward, points),
+                    cfg.feather_strength,
+                    parsed,
+                )
+                mask_info["edge_guard"] = cfg.edge_guard
+            if cfg.mouth_mask and points is not None:
+                ratio = mouth_open_ratio(points)
+                mask_info["mouth_open_ratio"] = round(ratio, 4)
+                mask_info["mouth_protected"] = (
+                    hints.mouth_open
+                    if hints.mouth_open is not None
+                    else ratio > cfg.mouth_open_threshold
+                )
+                if mask_info["mouth_protected"]:
+                    protect.append(points[INNER_MOUTH_106])
+        if self.parser is not None and cfg.occlusion_mask:
+            with timer.stage("occlusion_mask"):
+                mask = mask * self.parser.replaceable_mask(aligned.crop, labels)
+            mask_info["occlusion_mask"] = True
+        color_params: dict[str, Any] = {}
+        if cfg.color_matching:
+            with timer.stage("color_matching"):
+                weights = None
+                # local transfer needs landmarks; video keeps the temporally smoothed global mode
+                if cfg.color_mode == "local" and points is not None and hints.color_filter is None:
+                    weights = local_color_weights(
+                        swapped, aligned.crop, apply_affine(aligned.forward, points)
+                    )
+                if weights is not None:
+                    swapped, color_params = match_color_local(
+                        swapped,
+                        aligned.crop,
+                        weights[0] * aligned.valid_mask,
+                        weights[1] * aligned.valid_mask,
+                    )
+                else:
+                    stats_mask = stats_base * aligned.valid_mask
+                    swapped, color_params = match_color_lab(
+                        swapped, aligned.crop, stats_mask, params_filter=hints.color_filter
+                    )
+        with timer.stage("blending"):
+            result = self.composer.compose(
+                target_rgb, swapped, aligned.inverse, mask, protect=protect
+            )
+        roi = warped_roi(aligned.inverse, crop_size, target_rgb.shape[:2])
+        enhance = hints.enhance if hints.enhance is not None else cfg.enhancement
+        upscale = 1.0 / max(affine_scale(aligned.forward), 1e-6)
+        mask_info["upscale"] = round(upscale, 3)
+        if (
+            enhance
+            and self.restorer is not None
+            and points is not None
+            and upscale > cfg.enhancement_min_upscale
+        ):
+            with timer.stage("enhancement"):
+                result, enh_roi = self.restorer.apply(
+                    result,
+                    face,
+                    points,
+                    cfg.feather_strength,
+                    protect,
+                    guard=cfg.edge_guard != "off",
+                )
+            roi = (
+                min(roi[0], enh_roi[0]),
+                min(roi[1], enh_roi[1]),
+                max(roi[2], enh_roi[2]),
+                max(roi[3], enh_roi[3]),
+            )
+            mask_info["enhancement"] = cfg.enhancement_model
+        if morph_roi is not None:
+            roi = (
+                min(roi[0], morph_roi[0]),
+                min(roi[1], morph_roi[1]),
+                max(roi[2], morph_roi[2]),
+                max(roi[3], morph_roi[3]),
+            )
+            mask_info["face_shape"] = shape_info
+        with timer.stage("output_validation"):
+            checks = validate_output(result, original_target, roi)
+        if cfg.debug_dir:
+            self._save_debug(aligned.crop, swapped, mask)
+        metadata: dict[str, Any] = {
+            "face_roi": list(roi),
+            "checks": checks,
+            "color_params": color_params,
+            "mask": mask_info,
+            "warnings": quality_flags(face, "target", backend.crop_size),
+        }
+        return TargetSwap(image=result, metadata=metadata)
+
+    def _save_debug(self, aligned: np.ndarray, swapped: np.ndarray, mask: np.ndarray) -> None:
+        """Opt-in debug artifacts (contain face crops; delete the folder after use)."""
+        assert self.config.debug_dir is not None
+        self._debug_counter += 1
+        folder = Path(self.config.debug_dir) / f"{int(time.time())}-{self._debug_counter:04d}"
+        mask_rgb = np.repeat((mask * 255.0 + 0.5).astype(np.uint8)[..., None], 3, axis=2)
+        for name, image in (
+            ("aligned_target.png", aligned),
+            ("swapped_crop.png", swapped),
+            ("mask.png", mask_rgb),
+        ):
+            write_image_atomic(image, folder / name, overwrite=True, provenance=True)
+        logger.debug("debug artifacts written (opt-in)")

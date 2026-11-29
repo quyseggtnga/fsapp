@@ -1,0 +1,1496 @@
+{
+  "benchmark_id": "inswapper-cpu-20261128T001429",
+  "status": "measured",
+  "backend": "inswapper",
+  "precision": "fp32",
+  "provider": "CPUExecutionProvider",
+  "model_hash": "e4a3f08c753cb72d04e10aa0f7dbe3deebbf39567d4ead6dce08e98aa49e16af",
+  "models": {
+    "scrfd_10g_bnkps": {
+      "version": "insightface-buffalo_l-v0.7",
+      "sha256": "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
+      "license_status": "VERIFIED_NON_COMMERCIAL",
+      "commercial_allowed": false
+    },
+    "arcface_w600k_r50": {
+      "version": "insightface-buffalo_l-v0.7",
+      "sha256": "4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43",
+      "license_status": "VERIFIED_NON_COMMERCIAL",
+      "commercial_allowed": false
+    },
+    "inswapper_128": {
+      "version": "inswapper_128-fp32",
+      "sha256": "e4a3f08c753cb72d04e10aa0f7dbe3deebbf39567d4ead6dce08e98aa49e16af",
+      "license_status": "RESTRICTED",
+      "commercial_allowed": false
+    }
+  },
+  "dataset": "development.csv",
+  "dataset_sha256": "c980d2636c4ac1706205e276f108ac8c1d3b0be8ee214c636d245f87d8536c14",
+  "samples": 50,
+  "pairs": 50,
+  "repeat": 1,
+  "warmup_iterations": 3,
+  "measure": "file_to_file",
+  "cold_start_ms": {
+    "model_initialization": 4003.937,
+    "first_inference": 3038.35
+  },
+  "latency_ms": {
+    "mean": 3077.584,
+    "p50": 3065.068,
+    "p90": 3283.748,
+    "p95": 3320.662,
+    "max": 3355.622,
+    "min": 2801.017
+  },
+  "stage_latency_ms": {
+    "alignment": {
+      "mean": 1.085,
+      "p50": 1.087,
+      "p90": 1.299,
+      "p95": 1.322,
+      "max": 1.4,
+      "min": 0.766
+    },
+    "blending": {
+      "mean": 75.462,
+      "p50": 76.855,
+      "p90": 85.14,
+      "p95": 86.089,
+      "max": 95.779,
+      "min": 51.886
+    },
+    "color_matching": {
+      "mean": 4.242,
+      "p50": 4.199,
+      "p90": 4.861,
+      "p95": 5.0,
+      "max": 6.573,
+      "min": 3.244
+    },
+    "identity_extraction": {
+      "mean": 182.322,
+      "p50": 179.381,
+      "p90": 239.226,
+      "p95": 249.898,
+      "max": 257.877,
+      "min": 143.717
+    },
+    "image_load": {
+      "mean": 102.962,
+      "p50": 100.047,
+      "p90": 112.716,
+      "p95": 125.965,
+      "max": 174.932,
+      "min": 80.945
+    },
+    "mask_generation": {
+      "mean": 0.001,
+      "p50": 0.001,
+      "p90": 0.002,
+      "p95": 0.002,
+      "max": 0.002,
+      "min": 0.001
+    },
+    "output_encoding": {
+      "mean": 136.113,
+      "p50": 132.254,
+      "p90": 166.423,
+      "p95": 191.459,
+      "max": 320.604,
+      "min": 80.069
+    },
+    "output_validation": {
+      "mean": 55.578,
+      "p50": 56.186,
+      "p90": 62.587,
+      "p95": 64.244,
+      "max": 71.984,
+      "min": 42.455
+    },
+    "source_detection": {
+      "mean": 237.284,
+      "p50": 237.46,
+      "p90": 265.274,
+      "p95": 272.925,
+      "max": 278.436,
+      "min": 199.046
+    },
+    "swap_inference": {
+      "mean": 1962.332,
+      "p50": 1940.249,
+      "p90": 2141.366,
+      "p95": 2193.712,
+      "max": 2367.273,
+      "min": 1736.469
+    },
+    "target_detection": {
+      "mean": 315.962,
+      "p50": 307.464,
+      "p90": 371.121,
+      "p95": 382.629,
+      "max": 419.513,
+      "min": 210.295
+    }
+  },
+  "throughput_images_per_s": 0.2546,
+  "memory": {
+    "baseline_rss_mb": 68.7,
+    "after_init_rss_mb": 806.1,
+    "peak_ram_mb": 1331.8,
+    "final_rss_mb": 101.1,
+    "peak_vram_mb": null,
+    "vram_note": "NOT MEASURED (no GPU monitoring in this run)"
+  },
+  "quality": {
+    "identity_similarity_mean": 0.8509,
+    "identity_similarity_p50": 0.8546,
+    "identity_encoder_note": "same ArcFace encoder as the swap input (biased proxy, not independent)",
+    "human_realism_mean": null,
+    "human_realism_note": "NOT EVALUATED (requires blinded human rating)"
+  },
+  "success_rate": 1.0,
+  "failures": {},
+  "by_category": {
+    "extreme_pose": {
+      "samples": 17,
+      "successes": 17
+    },
+    "frontal": {
+      "samples": 21,
+      "successes": 21
+    },
+    "three_quarter": {
+      "samples": 12,
+      "successes": 12
+    }
+  },
+  "environment": {
+    "os": "Windows-10-10.0.19045-SP0",
+    "cpu": "Intel64 Family 6 Model 142 Stepping 10, GenuineIntel",
+    "cpu_logical_cores": 8,
+    "cpu_physical_cores": 4,
+    "ram_total_mb": 16266.0,
+    "gpu": null,
+    "vram_total_mb": null,
+    "python": "3.12.7",
+    "localfaceswap": "0.1.0",
+    "onnxruntime": "1.32.0",
+    "onnxruntime_package": "onnxruntime",
+    "available_providers": [
+      "AzureExecutionProvider",
+      "CPUExecutionProvider"
+    ],
+    "numpy": "2.5.5",
+    "opencv": "5.1.0.95",
+    "git_commit": null
+  },
+  "config_hash": "6b0fe4d98db0e0e2791677899172b5a40e9a63191e9de6dd0bdc03c05b60e03a",
+  "config": {
+    "backend": "inswapper",
+    "device": "cpu",
+    "source_face_index": 0,
+    "target_face_index": 0,
+    "face_selection": "index",
+    "enhancement": false,
+    "strict_provider": true,
+    "threads": 0,
+    "detection_sizes": [
+      320,
+      640
+    ],
+    "detection_threshold": 0.6,
+    "nms_threshold": 0.4,
+    "profile": "balanced",
+    "mask_mode": "soft",
+    "feather_strength": 0.12,
+    "color_matching": true,
+    "mouth_mask": false,
+    "mouth_open_threshold": 0.08,
+    "occlusion_mask": false,
+    "max_image_pixels": 40000000,
+    "max_file_bytes": 67108864,
+    "output_format": "png",
+    "provenance_metadata": true,
+    "debug_dir": null,
+    "manifest_path": null,
+    "cache_dir": ".cache/models",
+    "license_usage": "research",
+    "log_level": "WARNING",
+    "log_personal_data": false
+  },
+  "per_sample": [
+    {
+      "pair_id": "d001",
+      "category": "extreme_pose",
+      "run": "r0",
+      "success": true,
+      "total_ms": 2834.745,
+      "stages_ms": {
+        "image_load": 80.945,
+        "source_detection": 209.151,
+        "identity_extraction": 147.375,
+        "target_detection": 212.382,
+        "alignment": 1.057,
+        "swap_inference": 1940.07,
+        "mask_generation": 0.001,
+        "color_matching": 3.285,
+        "blending": 86.42,
+        "output_validation": 56.966,
+        "output_encoding": 95.136
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8719
+    },
+    {
+      "pair_id": "d002",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3191.665,
+      "stages_ms": {
+        "image_load": 97.906,
+        "source_detection": 199.046,
+        "identity_extraction": 156.92,
+        "target_detection": 419.513,
+        "alignment": 1.053,
+        "swap_inference": 2010.216,
+        "mask_generation": 0.001,
+        "color_matching": 3.77,
+        "blending": 74.251,
+        "output_validation": 42.52,
+        "output_encoding": 184.148
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8797
+    },
+    {
+      "pair_id": "d003",
+      "category": "extreme_pose",
+      "run": "r0",
+      "success": true,
+      "total_ms": 2801.017,
+      "stages_ms": {
+        "image_load": 107.872,
+        "source_detection": 214.423,
+        "identity_extraction": 171.864,
+        "target_detection": 338.187,
+        "alignment": 0.988,
+        "swap_inference": 1736.469,
+        "mask_generation": 0.001,
+        "color_matching": 4.213,
+        "blending": 71.618,
+        "output_validation": 53.178,
+        "output_encoding": 99.92
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.7483
+    },
+    {
+      "pair_id": "d004",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3003.09,
+      "stages_ms": {
+        "image_load": 82.165,
+        "source_detection": 228.648,
+        "identity_extraction": 163.668,
+        "target_detection": 210.295,
+        "alignment": 1.014,
+        "swap_inference": 2090.94,
+        "mask_generation": 0.001,
+        "color_matching": 3.244,
+        "blending": 60.928,
+        "output_validation": 54.163,
+        "output_encoding": 106.162
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8305
+    },
+    {
+      "pair_id": "d005",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3154.314,
+      "stages_ms": {
+        "image_load": 99.056,
+        "source_detection": 264.181,
+        "identity_extraction": 166.158,
+        "target_detection": 357.341,
+        "alignment": 0.934,
+        "swap_inference": 2018.716,
+        "mask_generation": 0.001,
+        "color_matching": 3.542,
+        "blending": 81.098,
+        "output_validation": 59.909,
+        "output_encoding": 101.188
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8745
+    },
+    {
+      "pair_id": "d006",
+      "category": "three_quarter",
+      "run": "r0",
+      "success": true,
+      "total_ms": 2959.017,
+      "stages_ms": {
+        "image_load": 98.337,
+        "source_detection": 220.272,
+        "identity_extraction": 163.093,
+        "target_detection": 337.506,
+        "alignment": 1.301,
+        "swap_inference": 1903.2,
+        "mask_generation": 0.001,
+        "color_matching": 3.949,
+        "blending": 78.848,
+        "output_validation": 49.189,
+        "output_encoding": 97.187
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.9064
+    },
+    {
+      "pair_id": "d007",
+      "category": "extreme_pose",
+      "run": "r0",
+      "success": true,
+      "total_ms": 2990.29,
+      "stages_ms": {
+        "image_load": 84.752,
+        "source_detection": 225.191,
+        "identity_extraction": 166.109,
+        "target_detection": 326.829,
+        "alignment": 1.237,
+        "swap_inference": 1940.537,
+        "mask_generation": 0.002,
+        "color_matching": 4.777,
+        "blending": 80.18,
+        "output_validation": 62.264,
+        "output_encoding": 96.255
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8867
+    },
+    {
+      "pair_id": "d008",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 2914.507,
+      "stages_ms": {
+        "image_load": 99.621,
+        "source_detection": 217.102,
+        "identity_extraction": 159.307,
+        "target_detection": 337.145,
+        "alignment": 1.128,
+        "swap_inference": 1849.27,
+        "mask_generation": 0.001,
+        "color_matching": 4.178,
+        "blending": 72.157,
+        "output_validation": 46.079,
+        "output_encoding": 126.329
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8821
+    },
+    {
+      "pair_id": "d009",
+      "category": "extreme_pose",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3112.43,
+      "stages_ms": {
+        "image_load": 101.274,
+        "source_detection": 207.257,
+        "identity_extraction": 162.261,
+        "target_detection": 306.307,
+        "alignment": 1.076,
+        "swap_inference": 2066.244,
+        "mask_generation": 0.001,
+        "color_matching": 3.546,
+        "blending": 77.733,
+        "output_validation": 55.859,
+        "output_encoding": 128.726
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8215
+    },
+    {
+      "pair_id": "d010",
+      "category": "three_quarter",
+      "run": "r0",
+      "success": true,
+      "total_ms": 2904.159,
+      "stages_ms": {
+        "image_load": 102.851,
+        "source_detection": 229.859,
+        "identity_extraction": 174.866,
+        "target_detection": 274.875,
+        "alignment": 1.316,
+        "swap_inference": 1828.917,
+        "mask_generation": 0.001,
+        "color_matching": 4.175,
+        "blending": 78.91,
+        "output_validation": 60.697,
+        "output_encoding": 145.654
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.808
+    },
+    {
+      "pair_id": "d011",
+      "category": "extreme_pose",
+      "run": "r0",
+      "success": true,
+      "total_ms": 2998.205,
+      "stages_ms": {
+        "image_load": 94.211,
+        "source_detection": 273.884,
+        "identity_extraction": 180.301,
+        "target_detection": 264.548,
+        "alignment": 0.956,
+        "swap_inference": 1945.934,
+        "mask_generation": 0.001,
+        "color_matching": 3.747,
+        "blending": 66.649,
+        "output_validation": 56.977,
+        "output_encoding": 108.771
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.7985
+    },
+    {
+      "pair_id": "d012",
+      "category": "three_quarter",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3053.889,
+      "stages_ms": {
+        "image_load": 88.31,
+        "source_detection": 227.727,
+        "identity_extraction": 240.723,
+        "target_detection": 273.402,
+        "alignment": 1.161,
+        "swap_inference": 1994.725,
+        "mask_generation": 0.001,
+        "color_matching": 4.278,
+        "blending": 51.886,
+        "output_validation": 44.153,
+        "output_encoding": 125.509
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8444
+    },
+    {
+      "pair_id": "d013",
+      "category": "three_quarter",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3234.386,
+      "stages_ms": {
+        "image_load": 96.872,
+        "source_detection": 238.359,
+        "identity_extraction": 257.877,
+        "target_detection": 292.454,
+        "alignment": 0.898,
+        "swap_inference": 2006.148,
+        "mask_generation": 0.001,
+        "color_matching": 3.953,
+        "blending": 80.367,
+        "output_validation": 63.372,
+        "output_encoding": 192.022
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8418
+    },
+    {
+      "pair_id": "d014",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3148.238,
+      "stages_ms": {
+        "image_load": 108.244,
+        "source_detection": 255.794,
+        "identity_extraction": 178.385,
+        "target_detection": 286.808,
+        "alignment": 1.029,
+        "swap_inference": 2014.372,
+        "mask_generation": 0.001,
+        "color_matching": 3.722,
+        "blending": 72.436,
+        "output_validation": 45.136,
+        "output_encoding": 112.974
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8865
+    },
+    {
+      "pair_id": "d015",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3067.213,
+      "stages_ms": {
+        "image_load": 99.137,
+        "source_detection": 252.684,
+        "identity_extraction": 168.132,
+        "target_detection": 357.725,
+        "alignment": 1.045,
+        "swap_inference": 1921.556,
+        "mask_generation": 0.001,
+        "color_matching": 4.14,
+        "blending": 70.427,
+        "output_validation": 54.982,
+        "output_encoding": 135.282
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8506
+    },
+    {
+      "pair_id": "d016",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3062.922,
+      "stages_ms": {
+        "image_load": 99.632,
+        "source_detection": 265.785,
+        "identity_extraction": 183.367,
+        "target_detection": 342.835,
+        "alignment": 1.055,
+        "swap_inference": 1865.715,
+        "mask_generation": 0.001,
+        "color_matching": 4.178,
+        "blending": 57.358,
+        "output_validation": 49.954,
+        "output_encoding": 190.772
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8485
+    },
+    {
+      "pair_id": "d017",
+      "category": "extreme_pose",
+      "run": "r0",
+      "success": true,
+      "total_ms": 2973.988,
+      "stages_ms": {
+        "image_load": 98.873,
+        "source_detection": 244.146,
+        "identity_extraction": 181.646,
+        "target_detection": 348.385,
+        "alignment": 1.041,
+        "swap_inference": 1824.289,
+        "mask_generation": 0.002,
+        "color_matching": 3.956,
+        "blending": 78.01,
+        "output_validation": 56.138,
+        "output_encoding": 135.471
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8442
+    },
+    {
+      "pair_id": "d018",
+      "category": "extreme_pose",
+      "run": "r0",
+      "success": true,
+      "total_ms": 2981.194,
+      "stages_ms": {
+        "image_load": 100.82,
+        "source_detection": 211.061,
+        "identity_extraction": 170.426,
+        "target_detection": 287.672,
+        "alignment": 1.264,
+        "swap_inference": 1897.849,
+        "mask_generation": 0.001,
+        "color_matching": 4.195,
+        "blending": 85.684,
+        "output_validation": 57.09,
+        "output_encoding": 163.046
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8543
+    },
+    {
+      "pair_id": "d019",
+      "category": "three_quarter",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3254.183,
+      "stages_ms": {
+        "image_load": 103.441,
+        "source_detection": 273.847,
+        "identity_extraction": 181.715,
+        "target_detection": 341.192,
+        "alignment": 1.129,
+        "swap_inference": 1904.217,
+        "mask_generation": 0.001,
+        "color_matching": 4.656,
+        "blending": 67.595,
+        "output_validation": 53.443,
+        "output_encoding": 320.604
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8603
+    },
+    {
+      "pair_id": "d020",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3087.837,
+      "stages_ms": {
+        "image_load": 95.341,
+        "source_detection": 256.029,
+        "identity_extraction": 178.755,
+        "target_detection": 381.405,
+        "alignment": 0.766,
+        "swap_inference": 1939.462,
+        "mask_generation": 0.001,
+        "color_matching": 4.747,
+        "blending": 75.552,
+        "output_validation": 53.247,
+        "output_encoding": 100.553
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8123
+    },
+    {
+      "pair_id": "d021",
+      "category": "three_quarter",
+      "run": "r0",
+      "success": true,
+      "total_ms": 2984.964,
+      "stages_ms": {
+        "image_load": 94.942,
+        "source_detection": 203.824,
+        "identity_extraction": 162.816,
+        "target_detection": 279.57,
+        "alignment": 1.203,
+        "swap_inference": 1964.838,
+        "mask_generation": 0.002,
+        "color_matching": 4.217,
+        "blending": 84.734,
+        "output_validation": 62.622,
+        "output_encoding": 123.991
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8603
+    },
+    {
+      "pair_id": "d022",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3127.328,
+      "stages_ms": {
+        "image_load": 91.374,
+        "source_detection": 239.309,
+        "identity_extraction": 153.475,
+        "target_detection": 279.493,
+        "alignment": 0.895,
+        "swap_inference": 2093.363,
+        "mask_generation": 0.001,
+        "color_matching": 3.926,
+        "blending": 81.27,
+        "output_validation": 56.242,
+        "output_encoding": 125.73
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8773
+    },
+    {
+      "pair_id": "d023",
+      "category": "extreme_pose",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3115.777,
+      "stages_ms": {
+        "image_load": 102.665,
+        "source_detection": 220.199,
+        "identity_extraction": 143.808,
+        "target_detection": 275.317,
+        "alignment": 1.047,
+        "swap_inference": 2075.756,
+        "mask_generation": 0.002,
+        "color_matching": 4.857,
+        "blending": 68.563,
+        "output_validation": 59.265,
+        "output_encoding": 162.165
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.762
+    },
+    {
+      "pair_id": "d024",
+      "category": "three_quarter",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3043.099,
+      "stages_ms": {
+        "image_load": 101.442,
+        "source_detection": 228.035,
+        "identity_extraction": 181.015,
+        "target_detection": 348.07,
+        "alignment": 1.188,
+        "swap_inference": 1869.074,
+        "mask_generation": 0.002,
+        "color_matching": 4.201,
+        "blending": 85.121,
+        "output_validation": 58.328,
+        "output_encoding": 164.453
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8994
+    },
+    {
+      "pair_id": "d025",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3114.482,
+      "stages_ms": {
+        "image_load": 89.568,
+        "source_detection": 263.961,
+        "identity_extraction": 143.717,
+        "target_detection": 212.723,
+        "alignment": 0.974,
+        "swap_inference": 2154.619,
+        "mask_generation": 0.002,
+        "color_matching": 4.314,
+        "blending": 57.006,
+        "output_validation": 58.521,
+        "output_encoding": 126.708
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8578
+    },
+    {
+      "pair_id": "d026",
+      "category": "three_quarter",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3012.601,
+      "stages_ms": {
+        "image_load": 112.466,
+        "source_detection": 231.508,
+        "identity_extraction": 177.903,
+        "target_detection": 295.855,
+        "alignment": 1.247,
+        "swap_inference": 1940.428,
+        "mask_generation": 0.001,
+        "color_matching": 4.241,
+        "blending": 72.826,
+        "output_validation": 49.611,
+        "output_encoding": 124.254
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8508
+    },
+    {
+      "pair_id": "d027",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3292.661,
+      "stages_ms": {
+        "image_load": 106.038,
+        "source_detection": 253.571,
+        "identity_extraction": 182.248,
+        "target_detection": 268.22,
+        "alignment": 0.854,
+        "swap_inference": 2226.448,
+        "mask_generation": 0.002,
+        "color_matching": 4.005,
+        "blending": 88.124,
+        "output_validation": 48.65,
+        "output_encoding": 112.31
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.846
+    },
+    {
+      "pair_id": "d028",
+      "category": "extreme_pose",
+      "run": "r0",
+      "success": true,
+      "total_ms": 2955.552,
+      "stages_ms": {
+        "image_load": 108.429,
+        "source_detection": 237.319,
+        "identity_extraction": 245.61,
+        "target_detection": 300.252,
+        "alignment": 1.239,
+        "swap_inference": 1828.247,
+        "mask_generation": 0.001,
+        "color_matching": 3.766,
+        "blending": 85.313,
+        "output_validation": 46.29,
+        "output_encoding": 97.012
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.9096
+    },
+    {
+      "pair_id": "d029",
+      "category": "extreme_pose",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3006.988,
+      "stages_ms": {
+        "image_load": 160.069,
+        "source_detection": 216.61,
+        "identity_extraction": 179.429,
+        "target_detection": 293.69,
+        "alignment": 1.299,
+        "swap_inference": 1877.815,
+        "mask_generation": 0.002,
+        "color_matching": 6.573,
+        "blending": 84.245,
+        "output_validation": 48.135,
+        "output_encoding": 137.106
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8595
+    },
+    {
+      "pair_id": "d030",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3044.119,
+      "stages_ms": {
+        "image_load": 118.3,
+        "source_detection": 271.799,
+        "identity_extraction": 186.607,
+        "target_detection": 317.983,
+        "alignment": 0.83,
+        "swap_inference": 1867.327,
+        "mask_generation": 0.002,
+        "color_matching": 4.267,
+        "blending": 76.604,
+        "output_validation": 60.786,
+        "output_encoding": 137.037
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8508
+    },
+    {
+      "pair_id": "d031",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3076.981,
+      "stages_ms": {
+        "image_load": 114.968,
+        "source_detection": 247.917,
+        "identity_extraction": 183.276,
+        "target_detection": 369.001,
+        "alignment": 1.183,
+        "swap_inference": 1895.588,
+        "mask_generation": 0.002,
+        "color_matching": 4.345,
+        "blending": 68.85,
+        "output_validation": 51.195,
+        "output_encoding": 138.469
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.7813
+    },
+    {
+      "pair_id": "d032",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3294.803,
+      "stages_ms": {
+        "image_load": 104.232,
+        "source_detection": 238.003,
+        "identity_extraction": 179.989,
+        "target_detection": 368.166,
+        "alignment": 0.892,
+        "swap_inference": 2034.078,
+        "mask_generation": 0.001,
+        "color_matching": 4.279,
+        "blending": 77.105,
+        "output_validation": 59.703,
+        "output_encoding": 225.971
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8644
+    },
+    {
+      "pair_id": "d033",
+      "category": "three_quarter",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3160.201,
+      "stages_ms": {
+        "image_load": 97.614,
+        "source_detection": 244.416,
+        "identity_extraction": 179.333,
+        "target_detection": 356.903,
+        "alignment": 0.934,
+        "swap_inference": 1979.365,
+        "mask_generation": 0.002,
+        "color_matching": 4.17,
+        "blending": 82.608,
+        "output_validation": 60.84,
+        "output_encoding": 151.96
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8826
+    },
+    {
+      "pair_id": "d034",
+      "category": "three_quarter",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3139.946,
+      "stages_ms": {
+        "image_load": 99.951,
+        "source_detection": 227.874,
+        "identity_extraction": 183.142,
+        "target_detection": 383.63,
+        "alignment": 1.001,
+        "swap_inference": 1973.631,
+        "mask_generation": 0.001,
+        "color_matching": 4.898,
+        "blending": 74.843,
+        "output_validation": 71.984,
+        "output_encoding": 113.371
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8588
+    },
+    {
+      "pair_id": "d035",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3027.586,
+      "stages_ms": {
+        "image_load": 111.366,
+        "source_detection": 237.602,
+        "identity_extraction": 175.554,
+        "target_detection": 303.106,
+        "alignment": 1.098,
+        "swap_inference": 1916.879,
+        "mask_generation": 0.001,
+        "color_matching": 4.197,
+        "blending": 68.693,
+        "output_validation": 55.848,
+        "output_encoding": 150.874
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8558
+    },
+    {
+      "pair_id": "d036",
+      "category": "extreme_pose",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3013.87,
+      "stages_ms": {
+        "image_load": 106.388,
+        "source_detection": 216.792,
+        "identity_extraction": 181.948,
+        "target_detection": 294.224,
+        "alignment": 0.95,
+        "swap_inference": 1962.315,
+        "mask_generation": 0.001,
+        "color_matching": 3.482,
+        "blending": 81.743,
+        "output_validation": 50.94,
+        "output_encoding": 112.852
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8509
+    },
+    {
+      "pair_id": "d037",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3084.464,
+      "stages_ms": {
+        "image_load": 101.369,
+        "source_detection": 278.436,
+        "identity_extraction": 239.06,
+        "target_detection": 308.621,
+        "alignment": 1.108,
+        "swap_inference": 1879.354,
+        "mask_generation": 0.001,
+        "color_matching": 3.873,
+        "blending": 68.049,
+        "output_validation": 61.153,
+        "output_encoding": 141.293
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8498
+    },
+    {
+      "pair_id": "d038",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3091.858,
+      "stages_ms": {
+        "image_load": 99.554,
+        "source_detection": 247.538,
+        "identity_extraction": 253.406,
+        "target_detection": 284.313,
+        "alignment": 0.962,
+        "swap_inference": 1916.651,
+        "mask_generation": 0.002,
+        "color_matching": 4.229,
+        "blending": 68.35,
+        "output_validation": 56.234,
+        "output_encoding": 137.953
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8784
+    },
+    {
+      "pair_id": "d039",
+      "category": "extreme_pose",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3013.236,
+      "stages_ms": {
+        "image_load": 132.236,
+        "source_detection": 230.055,
+        "identity_extraction": 182.104,
+        "target_detection": 324.891,
+        "alignment": 1.327,
+        "swap_inference": 1855.671,
+        "mask_generation": 0.002,
+        "color_matching": 4.802,
+        "blending": 77.616,
+        "output_validation": 54.943,
+        "output_encoding": 147.43
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8362
+    },
+    {
+      "pair_id": "d040",
+      "category": "three_quarter",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3341.82,
+      "stages_ms": {
+        "image_load": 93.516,
+        "source_detection": 245.545,
+        "identity_extraction": 173.228,
+        "target_detection": 370.463,
+        "alignment": 1.102,
+        "swap_inference": 2189.224,
+        "mask_generation": 0.001,
+        "color_matching": 5.065,
+        "blending": 95.779,
+        "output_validation": 50.194,
+        "output_encoding": 115.424
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8727
+    },
+    {
+      "pair_id": "d041",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3021.187,
+      "stages_ms": {
+        "image_load": 102.909,
+        "source_detection": 265.217,
+        "identity_extraction": 174.556,
+        "target_detection": 364.565,
+        "alignment": 1.225,
+        "swap_inference": 1847.793,
+        "mask_generation": 0.002,
+        "color_matching": 5.074,
+        "blending": 73.33,
+        "output_validation": 52.816,
+        "output_encoding": 131.443
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8549
+    },
+    {
+      "pair_id": "d042",
+      "category": "extreme_pose",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3102.878,
+      "stages_ms": {
+        "image_load": 109.586,
+        "source_detection": 236.016,
+        "identity_extraction": 182.315,
+        "target_detection": 369.925,
+        "alignment": 0.826,
+        "swap_inference": 1920.477,
+        "mask_generation": 0.002,
+        "color_matching": 4.458,
+        "blending": 78.843,
+        "output_validation": 61.364,
+        "output_encoding": 133.235
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8835
+    },
+    {
+      "pair_id": "d043",
+      "category": "extreme_pose",
+      "run": "r0",
+      "success": true,
+      "total_ms": 2927.622,
+      "stages_ms": {
+        "image_load": 93.917,
+        "source_detection": 251.965,
+        "identity_extraction": 179.873,
+        "target_detection": 293.07,
+        "alignment": 0.951,
+        "swap_inference": 1817.205,
+        "mask_generation": 0.001,
+        "color_matching": 4.219,
+        "blending": 79.138,
+        "output_validation": 61.82,
+        "output_encoding": 143.271
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8639
+    },
+    {
+      "pair_id": "d044",
+      "category": "extreme_pose",
+      "run": "r0",
+      "success": true,
+      "total_ms": 2889.418,
+      "stages_ms": {
+        "image_load": 89.329,
+        "source_detection": 241.491,
+        "identity_extraction": 187.154,
+        "target_detection": 301.047,
+        "alignment": 1.35,
+        "swap_inference": 1850.281,
+        "mask_generation": 0.002,
+        "color_matching": 4.436,
+        "blending": 82.045,
+        "output_validation": 50.075,
+        "output_encoding": 80.069
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8536
+    },
+    {
+      "pair_id": "d045",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3184.144,
+      "stages_ms": {
+        "image_load": 100.144,
+        "source_detection": 245.433,
+        "identity_extraction": 254.608,
+        "target_detection": 301.73,
+        "alignment": 1.203,
+        "swap_inference": 1970.842,
+        "mask_generation": 0.001,
+        "color_matching": 3.752,
+        "blending": 83.883,
+        "output_validation": 71.298,
+        "output_encoding": 149.252
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8263
+    },
+    {
+      "pair_id": "d046",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3355.622,
+      "stages_ms": {
+        "image_load": 174.932,
+        "source_detection": 218.377,
+        "identity_extraction": 184.777,
+        "target_detection": 293.186,
+        "alignment": 1.4,
+        "swap_inference": 2197.384,
+        "mask_generation": 0.002,
+        "color_matching": 4.547,
+        "blending": 73.879,
+        "output_validation": 62.583,
+        "output_encoding": 141.429
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8587
+    },
+    {
+      "pair_id": "d047",
+      "category": "extreme_pose",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3102.049,
+      "stages_ms": {
+        "image_load": 102.112,
+        "source_detection": 232.706,
+        "identity_extraction": 183.087,
+        "target_detection": 394.331,
+        "alignment": 1.124,
+        "swap_inference": 1960.214,
+        "mask_generation": 0.002,
+        "color_matching": 4.195,
+        "blending": 60.159,
+        "output_validation": 42.455,
+        "output_encoding": 119.44
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8033
+    },
+    {
+      "pair_id": "d048",
+      "category": "frontal",
+      "run": "r0",
+      "success": true,
+      "total_ms": 2992.224,
+      "stages_ms": {
+        "image_load": 106.639,
+        "source_detection": 210.909,
+        "identity_extraction": 190.028,
+        "target_detection": 377.039,
+        "alignment": 1.149,
+        "swap_inference": 1845.717,
+        "mask_generation": 0.002,
+        "color_matching": 4.129,
+        "blending": 74.575,
+        "output_validation": 57.963,
+        "output_encoding": 121.827
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8708
+    },
+    {
+      "pair_id": "d049",
+      "category": "three_quarter",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3351.687,
+      "stages_ms": {
+        "image_load": 91.106,
+        "source_detection": 244.265,
+        "identity_extraction": 166.633,
+        "target_detection": 212.292,
+        "alignment": 1.12,
+        "swap_inference": 2367.273,
+        "mask_generation": 0.002,
+        "color_matching": 4.404,
+        "blending": 72.565,
+        "output_validation": 56.745,
+        "output_encoding": 133.065
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8355
+    },
+    {
+      "pair_id": "d050",
+      "category": "extreme_pose",
+      "run": "r0",
+      "success": true,
+      "total_ms": 3282.758,
+      "stages_ms": {
+        "image_load": 91.285,
+        "source_detection": 223.068,
+        "identity_extraction": 172.472,
+        "target_detection": 359.598,
+        "alignment": 1.141,
+        "swap_inference": 2139.893,
+        "mask_generation": 0.002,
+        "color_matching": 4.921,
+        "blending": 79.147,
+        "output_validation": 64.957,
+        "output_encoding": 140.57
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ],
+      "identity_similarity": 0.8371
+    }
+  ],
+  "warmup": [
+    {
+      "pair_id": "d001",
+      "category": "extreme_pose",
+      "run": "warmup",
+      "success": true,
+      "total_ms": 3038.35,
+      "stages_ms": {
+        "image_load": 97.776,
+        "source_detection": 378.063,
+        "identity_extraction": 142.992,
+        "target_detection": 206.017,
+        "alignment": 1.122,
+        "swap_inference": 1929.633,
+        "mask_generation": 0.002,
+        "color_matching": 62.061,
+        "blending": 75.743,
+        "output_validation": 54.836,
+        "output_encoding": 88.356
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ]
+    },
+    {
+      "pair_id": "d001",
+      "category": "extreme_pose",
+      "run": "warmup",
+      "success": true,
+      "total_ms": 2759.158,
+      "stages_ms": {
+        "image_load": 87.773,
+        "source_detection": 227.018,
+        "identity_extraction": 152.214,
+        "target_detection": 210.05,
+        "alignment": 1.211,
+        "swap_inference": 1856.53,
+        "mask_generation": 0.002,
+        "color_matching": 3.593,
+        "blending": 75.49,
+        "output_validation": 48.101,
+        "output_encoding": 95.104
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ]
+    },
+    {
+      "pair_id": "d001",
+      "category": "extreme_pose",
+      "run": "warmup",
+      "success": true,
+      "total_ms": 2924.522,
+      "stages_ms": {
+        "image_load": 78.719,
+        "source_detection": 274.778,
+        "identity_extraction": 164.596,
+        "target_detection": 197.102,
+        "alignment": 1.008,
+        "swap_inference": 1956.12,
+        "mask_generation": 0.002,
+        "color_matching": 3.766,
+        "blending": 76.668,
+        "output_validation": 58.401,
+        "output_encoding": 111.611
+      },
+      "warnings": [
+        "target_face_upscaled_from_128px_crop"
+      ]
+    }
+  ]
+}

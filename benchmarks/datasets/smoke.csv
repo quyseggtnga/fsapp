@@ -1,0 +1,11 @@
+pair_id,source,target,category,source_face_index,target_face_index,source_ffhq_id,target_ffhq_id,source_pose,target_pose,notes
+s001,../../.cache/datasets/ffhq/images1024x1024/45000/45838.png,../../.cache/datasets/ffhq/images1024x1024/54000/54269.png,frontal,0,0,45838,54269,frontal,frontal,
+s002,../../.cache/datasets/ffhq/images1024x1024/53000/53088.png,../../.cache/datasets/ffhq/images1024x1024/44000/44023.png,extreme_pose,0,0,53088,44023,frontal,extreme_pose,
+s003,../../.cache/datasets/ffhq/images1024x1024/55000/55565.png,../../.cache/datasets/ffhq/images1024x1024/38000/38094.png,three_quarter,0,0,55565,38094,frontal,three_quarter,
+s004,../../.cache/datasets/ffhq/images1024x1024/10000/10790.png,../../.cache/datasets/ffhq/images1024x1024/31000/31823.png,three_quarter,0,0,10790,31823,three_quarter,three_quarter,faces_detected_s1_t2
+s005,../../.cache/datasets/ffhq/images1024x1024/10000/10913.png,../../.cache/datasets/ffhq/images1024x1024/10000/10068.png,three_quarter,0,0,10913,10068,frontal,three_quarter,faces_detected_s1_t2
+s006,../../.cache/datasets/ffhq/images1024x1024/04000/04186.png,../../.cache/datasets/ffhq/images1024x1024/06000/06351.png,three_quarter,0,0,4186,6351,extreme_pose,three_quarter,
+s007,../../.cache/datasets/ffhq/images1024x1024/56000/56156.png,../../.cache/datasets/ffhq/images1024x1024/69000/69948.png,frontal,0,0,56156,69948,three_quarter,frontal,
+s008,../../.cache/datasets/ffhq/images1024x1024/38000/38336.png,../../.cache/datasets/ffhq/images1024x1024/58000/58735.png,extreme_pose,0,0,38336,58735,frontal,extreme_pose,
+s009,../../.cache/datasets/ffhq/images1024x1024/34000/34130.png,../../.cache/datasets/ffhq/images1024x1024/07000/07291.png,three_quarter,0,0,34130,7291,three_quarter,three_quarter,
+s010,../../.cache/datasets/ffhq/images1024x1024/26000/26879.png,../../.cache/datasets/ffhq/images1024x1024/20000/20144.png,frontal,0,0,26879,20144,frontal,frontal,

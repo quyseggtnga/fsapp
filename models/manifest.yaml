@@ -1,0 +1,194 @@
+# localfaceswap model manifest.
+#
+# Weights are NOT stored in Git and are NOT downloaded automatically. Place the files
+# under the cache directory (default: .cache/models) as described in models/README.md.
+# Loading fails closed if a file is missing, its SHA-256 differs, or its license
+# metadata does not permit the configured usage (license_usage: research|commercial).
+#
+# license_status values:
+#   VERIFIED_COMMERCIAL      -> may be considered for commercial release
+#   VERIFIED_NON_COMMERCIAL  -> only within the permitted (non-commercial) scope
+#   UNVERIFIED               -> never bundled in production distribution
+#   RESTRICTED               -> requires an additional license/permission
+#
+# This is technical license metadata for screening, not legal advice.
+
+schema_version: 1
+
+models:
+  - model_id: scrfd_10g_bnkps
+    role: detector
+    version: insightface-buffalo_l-v0.7
+    source: https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip#det_10g.onnx
+    source_archive_sha256: 80ffe37d8a5940d59a7384c201a2a38d4741f2f3c51eef46ebb28218a7b0ca2f
+    sha256: 5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91
+    file_path: buffalo_l/det_10g.onnx
+    format: onnx
+    input_contract:
+      input: "input.1 float32 [1,3,H,W] RGB, (x-127.5)/128, H/W multiple of 32"
+      outputs: "9 tensors: scores/bboxes/kps for strides 8,16,32; 2 anchors per location"
+      landmarks: 5
+    providers: [CPUExecutionProvider, CUDAExecutionProvider]
+    weights_license: "InsightFace pretrained models: non-commercial research purposes only"
+    license_status: VERIFIED_NON_COMMERCIAL
+    research_allowed: true
+    commercial_allowed: false
+    distribution_allowed: false
+    evidence: docs/licenses/insightface_buffalo_l.md
+
+  - model_id: arcface_w600k_r50
+    role: identity_encoder
+    version: insightface-buffalo_l-v0.7
+    source: https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip#w600k_r50.onnx
+    source_archive_sha256: 80ffe37d8a5940d59a7384c201a2a38d4741f2f3c51eef46ebb28218a7b0ca2f
+    sha256: 4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43
+    file_path: buffalo_l/w600k_r50.onnx
+    format: onnx
+    input_contract:
+      input: "input.1 float32 [N,3,112,112] RGB, (x-127.5)/127.5, ArcFace 5-point alignment"
+      output: "float32 [N,512] identity embedding (L2-normalized by the encoder adapter)"
+    providers: [CPUExecutionProvider, CUDAExecutionProvider]
+    weights_license: "InsightFace pretrained models: non-commercial research purposes only"
+    license_status: VERIFIED_NON_COMMERCIAL
+    research_allowed: true
+    commercial_allowed: false
+    distribution_allowed: false
+    evidence: docs/licenses/insightface_buffalo_l.md
+
+  - model_id: landmark_2d106
+    role: landmarks
+    version: insightface-buffalo_l-v0.7
+    source: https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip#2d106det.onnx
+    source_archive_sha256: 80ffe37d8a5940d59a7384c201a2a38d4741f2f3c51eef46ebb28218a7b0ca2f
+    sha256: f001b856447c413801ef5c42091ed0cd516fcd21f2d6b79635b1e733a7109dbf
+    file_path: buffalo_l/2d106det.onnx
+    format: onnx
+    input_contract:
+      input: "data float32 [N,3,192,192] RGB 0..255 (graph normalizes), face box scaled x1.5, centered"
+      output: "fc1 float32 [N,212] = 106 (x,y) in [-1,1] crop coords"
+    providers: [CPUExecutionProvider, CUDAExecutionProvider]
+    weights_license: "InsightFace pretrained models: non-commercial research purposes only"
+    license_status: VERIFIED_NON_COMMERCIAL
+    research_allowed: true
+    commercial_allowed: false
+    distribution_allowed: false
+    evidence: docs/licenses/insightface_buffalo_l.md
+
+  - model_id: bisenet_resnet_18
+    role: segmentation
+    version: yakhyo-face-parsing-resnet18 (facefusion-assets models-3.1.0)
+    source: https://github.com/facefusion/facefusion-assets/releases/download/models-3.1.0/bisenet_resnet_18.onnx
+    sha256: 2218b6183c26ca5c83303232d682a536c670c13ea9695f716c777d1f244eefe9
+    file_path: facefusion/bisenet_resnet_18.onnx
+    format: onnx
+    input_contract:
+      input: "input float32 [1,3,512,512] RGB, (x/255-mean)/std with ImageNet mean/std"
+      output: "output float32 [1,19,512,512] CelebAMask-HQ class logits"
+    providers: [CPUExecutionProvider, CUDAExecutionProvider]
+    weights_license: "Code MIT (yakhyo/face-parsing); weights trained on CelebAMask-HQ: non-commercial research only"
+    license_status: VERIFIED_NON_COMMERCIAL
+    research_allowed: true
+    commercial_allowed: false
+    distribution_allowed: false
+    evidence: docs/licenses/bisenet_face_parsing.md
+
+  - model_id: gpen_bfr_256
+    role: restoration
+    version: gpen-bfr-256 (facefusion-assets models-3.0.0)
+    source: https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/gpen_bfr_256.onnx
+    sha256: bad8bf0426873828df2dbf4e3b3d9ababba9da7965b8b72426569486f7ae5c25
+    file_path: facefusion/gpen_bfr_256.onnx
+    format: onnx
+    input_contract:
+      input: "input float32 [1,3,256,256] RGB in [-1,1], aligned with the arcface_128 x2 (InSwapper template scaled to 256) template"
+      output: "output float32 [1,3,256,256] RGB in [-1,1]"
+      template: arcface_128_x2
+      size: 256
+    providers: [CPUExecutionProvider, CUDAExecutionProvider]
+    weights_license: "GPEN (yangxy/GPEN): non-commercial use only"
+    license_status: VERIFIED_NON_COMMERCIAL
+    research_allowed: true
+    commercial_allowed: false
+    distribution_allowed: false
+    evidence: docs/licenses/face_restoration.md
+
+  - model_id: gpen_bfr_512
+    role: restoration
+    version: gpen-bfr-512 (facefusion-assets models-3.0.0)
+    source: https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/gpen_bfr_512.onnx
+    sha256: d5f066b9068a8b74217f9712e28e875a6144629b108a6f7355acbdb3a2832c54
+    file_path: facefusion/gpen_bfr_512.onnx
+    format: onnx
+    input_contract:
+      input: "input float32 [1,3,512,512] RGB in [-1,1], aligned with the ffhq_512 template"
+      output: "output float32 [1,3,512,512] RGB in [-1,1]"
+      template: ffhq_512
+      size: 512
+    providers: [CPUExecutionProvider, CUDAExecutionProvider]
+    weights_license: "GPEN (yangxy/GPEN): non-commercial use only"
+    license_status: VERIFIED_NON_COMMERCIAL
+    research_allowed: true
+    commercial_allowed: false
+    distribution_allowed: false
+    evidence: docs/licenses/face_restoration.md
+
+  - model_id: gfpgan_1.4
+    role: restoration
+    version: gfpgan-1.4 (facefusion-assets models-3.0.0)
+    source: https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/gfpgan_1.4.onnx
+    sha256: accc4757b26bdb89b32b4d3500d4f79c9dff97c1dd7c7104bf9dcb95e3311385
+    file_path: facefusion/gfpgan_1.4.onnx
+    format: onnx
+    input_contract:
+      input: "input float32 [1,3,512,512] RGB in [-1,1], aligned with the ffhq_512 template"
+      output: "output float32 [1,3,512,512] RGB in [-1,1]"
+      template: ffhq_512
+      size: 512
+    providers: [CPUExecutionProvider, CUDAExecutionProvider]
+    weights_license: "GFPGAN code Apache-2.0 (TencentARC); third-party components/weights terms: research use only in this project"
+    license_status: UNVERIFIED
+    research_allowed: true
+    commercial_allowed: false
+    distribution_allowed: false
+    evidence: docs/licenses/face_restoration.md
+
+  - model_id: inswapper_128
+    role: swapper
+    version: inswapper_128-fp32
+    # The official InsightFace download was withdrawn; this is a third-party mirror.
+    # Its Hugging Face LFS SHA-256 equals the hash below (provenance: UNVERIFIED).
+    source: https://huggingface.co/ezioruan/inswapper_128.onnx/resolve/main/inswapper_128.onnx
+    sha256: e4a3f08c753cb72d04e10aa0f7dbe3deebbf39567d4ead6dce08e98aa49e16af
+    file_path: inswapper_128.onnx
+    format: onnx
+    input_contract:
+      target: "float32 [1,3,128,128] RGB in [0,1], ArcFace template scaled to 128 (+8px x-offset)"
+      source: "float32 [1,512] = normalize(l2norm(arcface_w600k_r50 embedding) @ emap)"
+      output: "float32 [1,3,128,128] RGB in [0,1]"
+      requires_identity_encoder: arcface_w600k_r50
+    providers: [CPUExecutionProvider, CUDAExecutionProvider]
+    weights_license: "InsightFace InSwapper: non-commercial research only; commercial use requires a license from InsightFace"
+    license_status: RESTRICTED
+    research_allowed: true
+    commercial_allowed: false
+    distribution_allowed: false
+    evidence: docs/licenses/inswapper.md
+
+  - model_id: glasses_basis_w600k_r50
+    role: identity_correction
+    version: synthetic-glasses-4dir-v1 (smoke+development FFHQ clean faces, seed 13, 3 variants)
+    source: "generated locally: python scripts/build_glasses_basis.py"
+    sha256: 0b975b9fcbe67e833f47aeda32cc3faf8e3dda77dbae936994522d72739f0b5e
+    file_path: derived/glasses_basis_w600k_r50.npz
+    format: npz
+    input_contract:
+      encoder: arcface_w600k_r50
+      directions: 4
+      arrays: "basis float32 [4,512] orthonormal; mu float32 [4] clean-face mean projection"
+    providers: []
+    weights_license: "Derived from ArcFace w600k_r50 (InsightFace, non-commercial research) embeddings of FFHQ images (CC BY-NC-SA 4.0): non-commercial research only"
+    license_status: VERIFIED_NON_COMMERCIAL
+    research_allowed: true
+    commercial_allowed: false
+    distribution_allowed: false
+    evidence: docs/licenses/glasses_basis.md

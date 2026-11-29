@@ -1,0 +1,405 @@
+"""Configuration schema and loading.
+
+Precedence (highest first): explicit overrides (CLI args / API kwargs) > environment
+variables > YAML config file > quality-profile preset > defaults.
+
+All thresholds below are *initial* values that still need calibration on a validation
+set; they are not benchmarked guarantees.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from localfaceswap.exceptions import ConfigError
+
+Device = Literal["cpu", "cuda"]
+FaceSelection = Literal["index", "largest", "center"]
+QualityProfile = Literal["fast", "balanced", "high"]
+MaskMode = Literal["landmark", "soft", "ellipse"]
+
+GLASSES_CORRECTION_DEFAULT = 1.5  # balanced/high (chosen on smoke+development, see README)
+
+# Quality profile presets (docs/foundation_plan/04 section 3). Explicit settings win.
+PROFILE_PRESETS: dict[str, dict[str, Any]] = {
+    "fast": {
+        "mask_mode": "ellipse",
+        "color_matching": False,
+        "mouth_mask": False,
+        "occlusion_mask": False,
+        "enhancement": False,
+        "face_shape_morph": 0.0,
+        "edge_guard": "off",
+        "source_cleanup": "off",
+        "glasses_correction": 0.0,
+    },
+    "balanced": {
+        "mask_mode": "landmark",
+        "color_matching": True,
+        "mouth_mask": True,
+        "occlusion_mask": False,
+        "enhancement": True,
+        "enhancement_model": "gpen_bfr_256",
+        "face_shape_morph": 0.75,
+        "edge_guard": "parsing",
+        "source_cleanup": "analyze",
+        "glasses_correction": GLASSES_CORRECTION_DEFAULT,
+    },
+    "high": {
+        "mask_mode": "landmark",
+        "color_matching": True,
+        "mouth_mask": True,
+        "occlusion_mask": True,
+        "enhancement": True,
+        "enhancement_model": "gpen_bfr_512",
+        "edge_guard": "parsing",
+        "source_cleanup": "analyze",
+        "glasses_correction": GLASSES_CORRECTION_DEFAULT,
+        "face_shape_morph": 0.75,
+    },
+}
+
+ENV_PREFIX = "LOCALFACESWAP_"
+ENV_CONFIG_PATH = ENV_PREFIX + "CONFIG"
+ENV_MAPPING: dict[str, str] = {
+    ENV_PREFIX + "DEVICE": "device",
+    ENV_PREFIX + "BACKEND": "backend",
+    ENV_PREFIX + "THREADS": "threads",
+    ENV_PREFIX + "STRICT_PROVIDER": "strict_provider",
+    ENV_PREFIX + "MODEL_MANIFEST": "manifest_path",
+    ENV_PREFIX + "CACHE_DIR": "cache_dir",
+    ENV_PREFIX + "LICENSE_USAGE": "license_usage",
+    ENV_PREFIX + "LOG_LEVEL": "log_level",
+}
+
+# Nested YAML key -> flat SwapConfig field.
+YAML_MAPPING: dict[tuple[str, str], str] = {
+    ("application", "mode"): "_mode",
+    ("application", "output_format"): "output_format",
+    ("application", "max_image_pixels"): "max_image_pixels",
+    ("application", "max_file_bytes"): "max_file_bytes",
+    ("application", "provenance_metadata"): "provenance_metadata",
+    ("application", "debug_dir"): "debug_dir",
+    ("runtime", "provider"): "device",
+    ("runtime", "threads"): "threads",
+    ("runtime", "strict_provider"): "strict_provider",
+    ("detection", "input_size"): "_input_size",  # single size (alias)
+    ("detection", "input_sizes"): "detection_sizes",
+    ("detection", "confidence_threshold"): "detection_threshold",
+    ("detection", "nms_threshold"): "nms_threshold",
+    ("detection", "selection"): "face_selection",
+    ("swap", "backend"): "backend",
+    ("swap", "preserve_target_resolution"): "_preserve_target_resolution",
+    ("swap", "source_face_index"): "source_face_index",
+    ("swap", "target_face_index"): "target_face_index",
+    ("quality", "profile"): "profile",
+    ("quality", "mask_mode"): "mask_mode",
+    ("quality", "feather_strength"): "feather_strength",
+    ("quality", "color_matching"): "color_matching",
+    ("quality", "color_mode"): "color_mode",
+    ("quality", "swap_resolution"): "swap_resolution",
+    ("quality", "blend_mode"): "blend_mode",
+    ("quality", "detail_transfer"): "detail_transfer",
+    ("quality", "mouth_mask"): "mouth_mask",
+    ("quality", "face_shape_morph"): "face_shape_morph",
+    ("quality", "face_shape_max_shift"): "face_shape_max_shift",
+    ("quality", "edge_guard"): "edge_guard",
+    ("quality", "source_cleanup"): "source_cleanup",
+    ("quality", "glasses_correction"): "glasses_correction",
+    ("quality", "mouth_open_threshold"): "mouth_open_threshold",
+    ("quality", "occlusion_mask"): "occlusion_mask",
+    ("quality", "enhancement"): "enhancement",
+    ("quality", "enhancement_model"): "enhancement_model",
+    ("quality", "enhancement_blend"): "enhancement_blend",
+    ("quality", "enhancement_min_upscale"): "enhancement_min_upscale",
+    ("models", "manifest"): "manifest_path",
+    ("models", "cache_dir"): "cache_dir",
+    ("models", "license_usage"): "license_usage",
+    ("logging", "level"): "log_level",
+    ("logging", "log_personal_data"): "log_personal_data",
+}
+
+
+class SwapConfig(BaseModel):
+    """Validated, immutable engine configuration (public API)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    backend: str = "inswapper"
+    device: Device = "cpu"
+    source_face_index: int = 0
+    target_face_index: int = 0
+    face_selection: FaceSelection = "index"
+    enhancement: bool = False
+    strict_provider: bool = True
+
+    threads: int = Field(default=0, ge=0, le=256)  # 0 = ONNX Runtime default
+    # Multi-scale detection: SCRFD misses very large (close-up) faces at 640 and small
+    # faces in large images at 320, so both scales are run and merged with NMS.
+    detection_sizes: tuple[int, ...] = (320, 640)
+    detection_threshold: float = Field(default=0.6, gt=0.0, lt=1.0)
+    nms_threshold: float = Field(default=0.4, gt=0.0, lt=1.0)
+
+    profile: QualityProfile = "balanced"
+    # Defaults equal the "balanced" profile preset.
+    mask_mode: MaskMode = "landmark"  # 106-point jaw contour (soft/ellipse: static masks)
+    feather_strength: float = Field(default=0.12, gt=0.0, le=0.5)
+    color_matching: bool = True
+    # "local": low-frequency lighting/skin-tone transfer from the target's skin (seamless
+    # edges, follows one-sided light); "global": bounded mean/std transfer (video default).
+    color_mode: Literal["local", "global"] = "local"
+    # Swap resolution: 128 = native InSwapper crop; 256/512 = "pixel boost" (the aligned
+    # crop is split into 4/16 interleaved 128 px sub-crops, each swapped, then re-interleaved;
+    # ~4x/16x inference cost). "auto": 256 when the target face is larger than 256 px.
+    swap_resolution: Literal["auto", 128, 256, 512] = 128
+    blend_mode: Literal["alpha", "two_band"] = "two_band"
+    # Adds the target's fine texture where the swap was upscaled (off: restoration does
+    # this better; useful with enhancement disabled).
+    detail_transfer: float = Field(default=0.0, ge=0.0, le=1.0)
+    # Face restoration after composition (only when the face is upscaled more than
+    # ``enhancement_min_upscale`` x from the swap crop). Field default False = plan
+    # contract; the "balanced"/"high" profiles enable it.
+    enhancement_model: Literal["gpen_bfr_256", "gpen_bfr_512", "gfpgan_1.4"] = "gpen_bfr_256"
+    enhancement_blend: float = Field(default=0.8, ge=0.0, le=1.0)
+    enhancement_min_upscale: float = Field(default=1.5, ge=1.0)
+    mouth_mask: bool = True  # keep the target's inner mouth when it is open
+    # Move the target's jaw/cheek contour toward the source face shape before swapping
+    # (0 = off, 1 = full source shape). ``face_shape_max_shift``: per-point limit as a
+    # fraction of the canonical crop.
+    face_shape_morph: float = Field(default=0.0, ge=0.0, le=1.0)
+    face_shape_max_shift: float = Field(default=0.12, gt=0.0, le=0.3)
+    # Skin edge guard: outside the face core the swap/restoration mask is scaled by the
+    # target's skin likelihood, and the morph may only push the outline over skin.
+    # "color": per-face skin colour model (free); "parsing": also BiSeNet skin/neck classes
+    # (catches blond/skin-coloured hair, ~+0.25 s unless the parser is already loaded);
+    # "off": disabled. true/false are accepted as "color"/"off".
+    edge_guard: Literal["off", "color", "parsing"] = "color"
+    # Source occluders (glasses, hair/hat/hand/object over the face); needs the face parser.
+    # "analyze": find them, warn (sunglasses, hair over eyes/face) and stop the face-shape
+    #   morph from trusting a covered source outline; the source pixels are not changed.
+    # "fill": also fill glasses frames / hair / objects before identity encoding. Removes
+    #   ghost glasses frames but lowers identity similarity (even a perfect fill moves the
+    #   ArcFace embedding further than the occluder itself), so it is opt-in.
+    # "off": disabled. true/false are accepted as "fill"/"off".
+    source_cleanup: Literal["off", "analyze", "fill"] = "off"
+    # Ghost glasses: when the source analysis finds glasses, remove the excess of the source
+    # embedding along learned "wearing glasses" directions (models: glasses_basis_w600k_r50)
+    # with this strength; 0 disables. Needs source_cleanup analyze/fill. No extra inference.
+    glasses_correction: float = Field(default=0.0, ge=0.0, le=3.0)
+    mouth_open_threshold: float = Field(default=0.08, ge=0.0, le=1.0)
+    # Opt-in BiSeNet parsing (keep hair/hands/objects). Development A/B: +~9% time and
+    # -0.05 identity proxy vs the landmark mask for little visible gain, so off by default.
+    occlusion_mask: bool = False
+
+    max_image_pixels: int = Field(default=40_000_000, ge=1)
+    max_file_bytes: int = Field(default=64 * 1024 * 1024, ge=1)
+    output_format: Literal["png", "jpg"] = "png"
+    provenance_metadata: bool = True
+    debug_dir: str | None = None
+
+    manifest_path: str | None = None
+    cache_dir: str = ".cache/models"
+    license_usage: Literal["research", "commercial"] = "research"
+
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    log_personal_data: bool = False
+
+    @field_validator("backend")
+    @classmethod
+    def _normalize_backend(cls, value: str) -> str:
+        return value.strip().lower()
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def _normalize_level(cls, value: Any) -> Any:
+        return value.upper() if isinstance(value, str) else value
+
+    @field_validator("edge_guard", mode="before")
+    @classmethod
+    def _guard_bool(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            return "color" if value else "off"
+        return value
+
+    @field_validator("source_cleanup", mode="before")
+    @classmethod
+    def _cleanup_bool(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            return "fill" if value else "off"
+        return value
+
+    @field_validator("detection_sizes", mode="before")
+    @classmethod
+    def _coerce_sizes(cls, value: Any) -> Any:
+        if isinstance(value, int):
+            return (value,)
+        if isinstance(value, str):
+            return tuple(int(v) for v in value.replace(",", " ").split())
+        return value
+
+    @field_validator("detection_sizes")
+    @classmethod
+    def _valid_sizes(cls, value: tuple[int, ...]) -> tuple[int, ...]:
+        if not value:
+            raise ValueError("detection_sizes must not be empty")
+        for size in value:
+            if size % 32 != 0 or not 64 <= size <= 2048:
+                raise ValueError("detection sizes must be multiples of 32 in [64, 2048]")
+        return tuple(sorted(set(value)))
+
+    def config_hash(self) -> str:
+        """Stable hash of the configuration (for benchmark reproducibility)."""
+        payload = self.model_dump_json(exclude={"debug_dir"}).encode("utf-8")
+        return hashlib.sha256(payload).hexdigest()
+
+
+class VideoConfig(BaseModel):
+    """Video-specific settings (YAML section ``video``). Initial values, uncalibrated."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    # Run the (multi-scale) detector every N frames; 106-point landmarks track in between.
+    detection_interval: int = Field(default=5, ge=1, le=300)
+    # Cosine similarity needed to re-associate the selected target person (ArcFace).
+    identity_threshold: float = Field(default=0.3, ge=-1.0, le=1.0)
+    # Landmark jump (in inter-ocular distances) that invalidates the track.
+    max_landmark_jump: float = Field(default=0.5, gt=0.0)
+    # HSV histogram correlation below which a scene cut is declared.
+    scene_cut_threshold: float = Field(default=0.6, ge=-1.0, le=1.0)
+    smoothing: bool = True  # One Euro filter on landmarks
+    smoothing_min_cutoff: float = Field(default=1.5, gt=0.0)  # Hz
+    smoothing_beta: float = Field(default=5.0, ge=0.0)  # speed coefficient (IOD/s)
+    color_smoothing: float = Field(default=0.8, ge=0.0, lt=1.0)  # EMA weight of history
+    mouth_close_ratio: float = Field(default=0.75, gt=0.0, le=1.0)  # hysteresis off/on
+    queue_size: int = Field(default=4, ge=1, le=64)
+    crf: int = Field(default=18, ge=0, le=51)
+    preset: Literal["ultrafast", "veryfast", "faster", "fast", "medium", "slow"] = "medium"
+    encoder_threads: int = Field(default=2, ge=0, le=64)
+    max_frames: int | None = Field(default=None, ge=1)
+    # Face restoration per frame costs ~0.3-3 s on CPU; off by default for video.
+    enhancement: bool = False
+    # Per-frame face-shape morph (needs temporal smoothing work); off by default for video.
+    face_shape_morph: bool = False
+
+
+def read_video_yaml(path: str | os.PathLike[str] | None) -> dict[str, Any]:
+    if not path:
+        return {}
+    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    section = data.get("video", {}) if isinstance(data, Mapping) else {}
+    if not isinstance(section, Mapping):
+        raise ConfigError("video section must be a mapping")
+    return dict(section)
+
+
+def load_video_config(
+    config_path: str | os.PathLike[str] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    **overrides: Any,
+) -> VideoConfig:
+    """Video settings: overrides > YAML ``video`` section > defaults."""
+    environ = os.environ if env is None else env
+    path = config_path if config_path is not None else environ.get(ENV_CONFIG_PATH) or None
+    if path and not Path(path).is_file():
+        raise ConfigError(f"config file not found: {Path(path).name}")
+    merged = read_video_yaml(path)
+    merged.update({k: v for k, v in overrides.items() if v is not None})
+    try:
+        return VideoConfig(**merged)
+    except ValidationError as exc:
+        raise ConfigError(_format_validation_error(exc)) from exc
+
+
+def _flatten_yaml(data: Mapping[str, Any], origin: str) -> dict[str, Any]:
+    flat: dict[str, Any] = {}
+    for section, values in data.items():
+        if section == "video":
+            continue  # handled by load_video_config
+        if not isinstance(values, Mapping):
+            raise ConfigError(f"{origin}: section '{section}' must be a mapping")
+        for key, value in values.items():
+            target = YAML_MAPPING.get((str(section), str(key)))
+            if target is None:
+                raise ConfigError(f"{origin}: unknown config key '{section}.{key}'")
+            flat[target] = value
+    if "_input_size" in flat:
+        if "detection_sizes" in flat:
+            raise ConfigError(f"{origin}: use either detection.input_size or input_sizes")
+        flat["detection_sizes"] = [flat.pop("_input_size")]
+    mode = flat.pop("_mode", "image")
+    if mode != "image":
+        raise ConfigError(f"{origin}: application.mode '{mode}' is not supported (image only)")
+    if flat.pop("_preserve_target_resolution", True) is not True:
+        raise ConfigError(f"{origin}: swap.preserve_target_resolution must be true")
+    return flat
+
+
+def read_yaml_config(path: str | os.PathLike[str]) -> dict[str, Any]:
+    """Read and flatten a YAML config file."""
+    config_path = Path(path)
+    if not config_path.is_file():
+        raise ConfigError(f"config file not found: {config_path.name}")
+    try:
+        data = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"invalid YAML in {config_path.name}: {exc}") from exc
+    if not isinstance(data, Mapping):
+        raise ConfigError(f"{config_path.name}: top level must be a mapping")
+    return _flatten_yaml(data, config_path.name)
+
+
+def read_env_config(env: Mapping[str, str]) -> dict[str, Any]:
+    """Collect supported LOCALFACESWAP_* overrides from an environment mapping."""
+    values: dict[str, Any] = {}
+    for env_key, field_name in ENV_MAPPING.items():
+        raw = env.get(env_key)
+        if raw is not None and raw.strip() != "":
+            values[field_name] = raw.strip()
+    return values
+
+
+def _format_validation_error(exc: ValidationError) -> str:
+    parts = []
+    for err in exc.errors():
+        loc = ".".join(str(p) for p in err.get("loc", ())) or "config"
+        parts.append(f"{loc}: {err.get('msg')}")
+    return "; ".join(parts)
+
+
+def build_config(layers: list[dict[str, Any]]) -> SwapConfig:
+    """Merge layers (lowest precedence first) and apply the quality profile preset."""
+    explicit: dict[str, Any] = {}
+    for layer in layers:
+        explicit.update({k: v for k, v in layer.items() if v is not None})
+
+    profile = explicit.get("profile", SwapConfig.model_fields["profile"].default)
+    merged: dict[str, Any] = dict(PROFILE_PRESETS.get(str(profile), {}))
+    merged.update(explicit)
+    try:
+        return SwapConfig(**merged)
+    except ValidationError as exc:
+        raise ConfigError(_format_validation_error(exc)) from exc
+
+
+def load_config(
+    config_path: str | os.PathLike[str] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    **overrides: Any,
+) -> SwapConfig:
+    """Load configuration: overrides > env > YAML > profile preset > defaults.
+
+    ``overrides`` with value ``None`` are treated as "not specified".
+    """
+    environ = os.environ if env is None else env
+    path = config_path if config_path is not None else environ.get(ENV_CONFIG_PATH) or None
+    yaml_layer = read_yaml_config(path) if path else {}
+    return build_config([yaml_layer, read_env_config(environ), overrides])

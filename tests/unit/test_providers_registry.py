@@ -1,0 +1,105 @@
+import hashlib
+
+import pytest
+import yaml
+
+from localfaceswap.core.registry import ModelRegistry, check_license, load_manifest
+from localfaceswap.exceptions import (
+    ConfigError,
+    LicenseValidationError,
+    ModelIntegrityError,
+    ModelLoadError,
+    UnsupportedProviderError,
+)
+from localfaceswap.runtime.cache import resolve_model_file, verify_checksum
+from localfaceswap.runtime.providers import select_providers, verify_session_providers
+
+
+def test_select_providers():
+    assert select_providers("cpu") == ["CPUExecutionProvider"]
+    avail = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    assert select_providers("cuda", available=avail) == avail
+    with pytest.raises(UnsupportedProviderError):
+        select_providers("cuda", strict=True, available=["CPUExecutionProvider"])
+    assert select_providers("cuda", strict=False, available=["CPUExecutionProvider"]) == [
+        "CPUExecutionProvider"
+    ]
+    with pytest.raises(ConfigError):
+        select_providers("tpu")
+
+
+def test_verify_session_providers_strict():
+    requested = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    with pytest.raises(UnsupportedProviderError):
+        verify_session_providers(requested, ["CPUExecutionProvider"], strict=True, model_id="m")
+    verify_session_providers(requested, ["CPUExecutionProvider"], strict=False, model_id="m")
+    verify_session_providers(requested, requested, strict=True, model_id="m")
+
+
+def test_repo_manifest_is_valid_and_complete():
+    from tests.conftest import MANIFEST
+
+    manifest = load_manifest(MANIFEST)
+    ids = {m.model_id for m in manifest.models}
+    assert {"scrfd_10g_bnkps", "arcface_w600k_r50", "inswapper_128"} <= ids
+    for entry in manifest.models:
+        assert entry.commercial_allowed is False and entry.distribution_allowed is False
+
+
+def test_checksum_ok_mismatch_missing(tmp_path):
+    path = tmp_path / "m.onnx"
+    path.write_bytes(b"abc")
+    good = hashlib.sha256(b"abc").hexdigest()
+    assert verify_checksum(path, good, model_id="m") == good
+    with pytest.raises(ModelIntegrityError):
+        verify_checksum(path, "0" * 64, model_id="m")
+    with pytest.raises(ModelLoadError):
+        verify_checksum(tmp_path / "missing.onnx", good, model_id="m")
+
+
+def test_model_path_cannot_escape_cache(tmp_path):
+    with pytest.raises(ModelLoadError):
+        resolve_model_file(tmp_path.resolve(), "../outside.onnx")
+
+
+def test_registry_prepare_and_license_gate(fake_model_env):
+    reg = ModelRegistry(str(fake_model_env["manifest"]), str(fake_model_env["cache"]), "research")
+    entry, path = reg.prepare("inswapper_128")
+    assert path.is_file() and entry.license_status == "RESTRICTED"
+    commercial = ModelRegistry(
+        str(fake_model_env["manifest"]), str(fake_model_env["cache"]), "commercial"
+    )
+    with pytest.raises(LicenseValidationError):
+        commercial.prepare("inswapper_128")
+    with pytest.raises(ModelLoadError):
+        reg.get("unknown")
+
+
+def test_registry_hash_mismatch_fails_closed(fake_model_env):
+    (fake_model_env["cache"] / "inswapper_128.onnx").write_bytes(b"tampered")
+    reg = ModelRegistry(str(fake_model_env["manifest"]), str(fake_model_env["cache"]), "research")
+    with pytest.raises(ModelIntegrityError):
+        reg.prepare("inswapper_128")
+    report = reg.verify("inswapper_128")
+    assert report.present and not report.checksum_ok
+
+
+def test_invalid_manifest_rejected(tmp_path, fake_model_env):
+    data = yaml.safe_load(fake_model_env["manifest"].read_text(encoding="utf-8"))
+    del data["models"][0]["weights_license"]
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(ModelLoadError, match="invalid model manifest"):
+        load_manifest(bad)
+    data["models"][0]["weights_license"] = "x"
+    data["models"].append(data["models"][0])
+    bad.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(ModelLoadError, match="duplicate"):
+        load_manifest(bad)
+
+
+def test_check_license_unverified_research_flag(fake_model_env):
+    reg = ModelRegistry(str(fake_model_env["manifest"]), str(fake_model_env["cache"]), "research")
+    entry = reg.get("inswapper_128").model_copy(update={"research_allowed": False})
+    with pytest.raises(LicenseValidationError):
+        check_license(entry, "research")

@@ -1,0 +1,157 @@
+{
+  "input": {
+    "width": 1280,
+    "height": 720,
+    "average_rate": 30.0,
+    "frames_reported": 120,
+    "duration_s": 4.0,
+    "codec": "h264",
+    "audio_streams": 1,
+    "variable_frame_rate": false
+  },
+  "frames": 120,
+  "swapped_frames": 90,
+  "passthrough_frames": 30,
+  "events": {
+    "acquired": 1,
+    "tracked": 72,
+    "redetected": 16,
+    "scene_cut": 2,
+    "identity_rejected": 30,
+    "reacquired": 1
+  },
+  "frame_errors": {},
+  "target_identity_similarity_mean": 0.9788,
+  "frame_latency_ms": {
+    "mean": 1600.123,
+    "p50": 1925.885,
+    "p90": 2263.085,
+    "p95": 2359.864,
+    "max": 2651.247,
+    "min": 196.724
+  },
+  "stage_latency_ms": {
+    "alignment": {
+      "mean": 0.928,
+      "p50": 0.907,
+      "p90": 1.083,
+      "p95": 1.136,
+      "max": 1.42,
+      "min": 0.649
+    },
+    "blending": {
+      "mean": 13.936,
+      "p50": 13.354,
+      "p90": 17.703,
+      "p95": 18.484,
+      "max": 46.313,
+      "min": 7.793
+    },
+    "color_matching": {
+      "mean": 5.138,
+      "p50": 3.982,
+      "p90": 5.23,
+      "p95": 5.608,
+      "max": 59.625,
+      "min": 2.896
+    },
+    "mask_generation": {
+      "mean": 0.665,
+      "p50": 0.654,
+      "p90": 0.797,
+      "p95": 0.817,
+      "max": 0.935,
+      "min": 0.503
+    },
+    "output_validation": {
+      "mean": 28.416,
+      "p50": 27.888,
+      "p90": 36.765,
+      "p95": 38.394,
+      "max": 46.413,
+      "min": 19.283
+    },
+    "scene_cut": {
+      "mean": 3.257,
+      "p50": 3.212,
+      "p90": 3.604,
+      "p95": 3.844,
+      "max": 5.544,
+      "min": 2.386
+    },
+    "swap_inference": {
+      "mean": 1938.398,
+      "p50": 1891.804,
+      "p90": 2148.45,
+      "p95": 2211.657,
+      "max": 2354.91,
+      "min": 1776.342
+    },
+    "tracking": {
+      "mean": 105.96,
+      "p50": 6.057,
+      "p90": 267.685,
+      "p95": 361.51,
+      "max": 404.766,
+      "min": 4.724
+    }
+  },
+  "effective_fps": 0.621,
+  "peak_rss_mb": 1387.4,
+  "total_ms": 193097.084,
+  "output_checks": {
+    "frames_written": 120,
+    "frames_expected": 120,
+    "audio_streams": 1,
+    "duration_s": 4.0,
+    "duration_drift_s": 0.0
+  },
+  "providers": [
+    "CPUExecutionProvider"
+  ],
+  "models": {
+    "scrfd_10g_bnkps": {
+      "version": "insightface-buffalo_l-v0.7",
+      "sha256": "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
+      "license_status": "VERIFIED_NON_COMMERCIAL",
+      "commercial_allowed": false
+    },
+    "arcface_w600k_r50": {
+      "version": "insightface-buffalo_l-v0.7",
+      "sha256": "4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43",
+      "license_status": "VERIFIED_NON_COMMERCIAL",
+      "commercial_allowed": false
+    },
+    "inswapper_128": {
+      "version": "inswapper_128-fp32",
+      "sha256": "e4a3f08c753cb72d04e10aa0f7dbe3deebbf39567d4ead6dce08e98aa49e16af",
+      "license_status": "RESTRICTED",
+      "commercial_allowed": false
+    },
+    "landmark_2d106": {
+      "version": "insightface-buffalo_l-v0.7",
+      "sha256": "f001b856447c413801ef5c42091ed0cd516fcd21f2d6b79635b1e733a7109dbf",
+      "license_status": "VERIFIED_NON_COMMERCIAL",
+      "commercial_allowed": false
+    }
+  },
+  "research_only": true,
+  "video_config": {
+    "detection_interval": 5,
+    "identity_threshold": 0.3,
+    "max_landmark_jump": 0.5,
+    "scene_cut_threshold": 0.6,
+    "smoothing": true,
+    "smoothing_min_cutoff": 1.5,
+    "smoothing_beta": 5.0,
+    "color_smoothing": 0.8,
+    "mouth_close_ratio": 0.75,
+    "queue_size": 4,
+    "crf": 18,
+    "preset": "medium",
+    "encoder_threads": 2,
+    "max_frames": null
+  },
+  "config_hash": "d3eb1d5f1c9ae1d2091e10fa394a15b59f7c4c9814838d1c3af112dc502a0aef",
+  "note": "Synthetic 3-scene test (FFHQ smoke faces composited, 1280x720, 30 fps, 120 frames, AAC audio); CPU only; measured 2026-11-28."
+}

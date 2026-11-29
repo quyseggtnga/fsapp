@@ -1,0 +1,11 @@
+# cpu_minimal preset (docs/foundation_plan/05 section 13). Starting point, not tuned.
+runtime:
+  provider: cpu
+  threads: 0
+  strict_provider: true
+
+detection:
+  input_size: 320       # single scale (fastest); misses small faces in large images
+
+quality:
+  profile: fast
