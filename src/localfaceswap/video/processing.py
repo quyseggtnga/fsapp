@@ -16,6 +16,7 @@ cannot be tracked or associated are written unchanged.
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import os
 import queue
@@ -36,6 +37,7 @@ from localfaceswap.config import SwapConfig, VideoConfig
 from localfaceswap.core.benchmark import PeakRssSampler, latency_stats
 from localfaceswap.core.pipeline import FaceHints, StageTimer
 from localfaceswap.exceptions import FaceSwapError, OutputWriteError
+from localfaceswap.processing.face_shape import yaw_proxy
 from localfaceswap.types import DetectedFace
 from localfaceswap.video.decoder import VideoFrame, iter_frames, probe_video
 from localfaceswap.video.encoder import OUTPUT_EXTENSIONS, VideoEncoder, mux_audio
@@ -191,6 +193,7 @@ class _Job:
     face: DetectedFace | None
     hints: FaceHints | None
     prepare_ms: float
+    record: dict[str, Any] | None = None  # per-frame diagnostics (video.frame_log)
 
 
 # (output rgb, swapped?, error code, swap ms)
@@ -285,6 +288,9 @@ def swap_video(
     def emit(job: _Job, outcome: _Outcome) -> None:
         nonlocal processed, swapped
         out_rgb, did_swap, error_code, swap_ms = outcome
+        if frame_log is not None and job.record is not None:
+            job.record.update(swapped=did_swap, error=error_code)
+            frame_log.write(json.dumps(job.record) + "\n")
         if error_code is not None:
             frame_errors[error_code] += 1
         swapped += int(did_swap)
@@ -307,6 +313,11 @@ def swap_video(
             pending.popleft()
             emit(job, outcome)
 
+    frame_log = (
+        open(video_cfg.frame_log, "w", encoding="utf-8")  # noqa: SIM115 (closed in finally)
+        if video_cfg.frame_log
+        else None
+    )
     sampler = PeakRssSampler(interval_s=0.1)
     sampler.__enter__()
     for thread in threads:
@@ -315,10 +326,12 @@ def swap_video(
         for frame in _frames(frames_in):
             t0 = time.perf_counter()
             timer = StageTimer()
+            record: dict[str, Any] | None = {} if frame_log is not None else None
             face, hints = _prepare_frame(
-                frame, tracker, temporal, cuts, timer, events, similarities, video_cfg, cfg
-            )
-            job = _Job(frame, timer, face, hints, (time.perf_counter() - t0) * 1000.0)
+                frame, tracker, temporal, cuts, timer, events, similarities, video_cfg, cfg,
+                record,
+            )  # fmt: skip
+            job = _Job(frame, timer, face, hints, (time.perf_counter() - t0) * 1000.0, record)
             outcome: Future[_Outcome] | _Outcome
             if face is None:
                 temporal.color.finish(frame.index)
@@ -349,6 +362,8 @@ def swap_video(
         if executor is not None:
             executor.shutdown(wait=True, cancel_futures=True)
         sampler.__exit__(None, None, None)
+        if frame_log is not None:
+            frame_log.close()
         for thread in threads:
             thread.join(timeout=5)
         if "enc" in encoder_box:
@@ -415,8 +430,12 @@ def _prepare_frame(
     similarities: list[float],
     video_cfg: VideoConfig,
     swap_cfg: SwapConfig,
+    record: dict[str, Any] | None = None,
 ) -> tuple[DetectedFace | None, FaceHints | None]:
-    """Sequential part of a frame (frame order): scene cut, tracking, temporal smoothing."""
+    """Sequential part of a frame (frame order): scene cut, tracking, temporal smoothing.
+
+    ``record`` (optional) receives the frame's diagnostics (numbers and event names only).
+    """
     rgb = frame.rgb
     with timer.stage("scene_cut"):
         cut = cuts(rgb)
@@ -427,6 +446,21 @@ def _prepare_frame(
     with timer.stage("tracking"):
         update = tracker.update(rgb, frame.index, force_detect=cut)
     events[update.event] += 1
+    if record is not None:
+        record.update(
+            frame=frame.index,
+            time_s=round(frame.time_s, 4),
+            scene_cut=bool(cut),
+            event=update.event,
+            confidence=None if update.face is None else round(float(update.face.confidence), 3),
+            coast_age=update.coast_age,
+            landmark_error=None
+            if update.landmark_error is None
+            else round(update.landmark_error, 4),
+            identity_similarity=None
+            if update.identity_similarity is None
+            else round(update.identity_similarity, 3),
+        )
     if update.identity_similarity is not None:
         similarities.append(update.identity_similarity)
     if update.face is None or update.points is None:
@@ -450,6 +484,13 @@ def _prepare_frame(
         if cut or update.event == "acquired":
             temporal.gate.reset(score.value)  # nothing to fade from
         strength = temporal.gate.step(score.value)
+        if record is not None:
+            record.update(
+                yaw=round(yaw_proxy(points), 3),
+                gate_score=round(score.value, 3),
+                gate_reason=score.reason,
+                strength=round(strength, 3),
+            )
         if score.value < 1.0:
             temporal.gate_stats[f"limited_by_{score.reason}"] += 1
         if strength < MIN_STRENGTH:
@@ -457,9 +498,12 @@ def _prepare_frame(
             return None, None
         if strength < 1.0:
             temporal.gate_stats["faded"] += 1
+    ratio = mouth_open_ratio(points)
+    if record is not None:
+        record["mouth_ratio"] = round(ratio, 4)
     hints = FaceHints(
         points106=points,
-        mouth_open=temporal.mouth(mouth_open_ratio(points)),
+        mouth_open=temporal.mouth(ratio),
         enhance=video_cfg.enhancement,
         reshape=video_cfg.face_shape_morph,
         color_filter=temporal.color.for_frame(frame.index),

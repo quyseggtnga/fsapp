@@ -317,7 +317,9 @@ class VideoConfig(BaseModel):
     scene_cut_threshold: float = Field(default=0.6, ge=-1.0, le=1.0)
     smoothing: bool = True  # One Euro filter on landmarks
     smoothing_min_cutoff: float = Field(default=1.5, gt=0.0)  # Hz
-    smoothing_beta: float = Field(default=5.0, ge=0.0)  # speed coefficient (IOD/s)
+    # speed coefficient (IOD/s). 5 made the swapped face lag a moving head by 0.035 IOD on
+    # average (synthetic FFHQ clips, 30 fps); 50: 0.010 with still-low jitter at rest.
+    smoothing_beta: float = Field(default=50.0, ge=0.0)
     color_smoothing: float = Field(default=0.8, ge=0.0, lt=1.0)  # EMA weight of history
     mouth_close_ratio: float = Field(default=0.75, gt=0.0, le=1.0)  # hysteresis off/on
     queue_size: int = Field(default=4, ge=1, le=64)
@@ -332,6 +334,9 @@ class VideoConfig(BaseModel):
     enhancement: bool = False
     # Per-frame face-shape morph (needs temporal smoothing work); off by default for video.
     face_shape_morph: bool = False
+    # Opt-in per-frame diagnostics (JSON lines: tracking event, detector score, gate score,
+    # yaw, mouth ratio, swapped?). Numbers only: no images, landmarks or embeddings.
+    frame_log: str | None = None
     # Swap gate: per-frame confidence (detector score, coasting, head yaw, landmark
     # agreement) -> swap strength that fades out in fade_out_frames and back in over
     # fade_in_frames; frames scored 0 are left unswapped (no floating face on profiles,

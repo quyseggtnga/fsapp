@@ -177,6 +177,18 @@ audio stream copy -> output validation (frame count, duration, audio streams) ->
   reappears. Trade-off: during a fade the target's own face shows partly for a few frames
   (set `fade_in_frames: 1` for an immediate return). Thresholds are initial values; pitch
   (looking up/down), eating/drinking objects and per-region occlusion are not gated yet.
+- Landmark smoothing (`video.smoothing_beta`, One Euro speed coefficient): the old value 5
+  made the swapped face lag a moving head (a "floating layer"): on synthetic FFHQ clips
+  (30 fps, head sway/rotation) the landmarks used were 0.035 inter-ocular distances off on
+  average (0.076 P95); 50 gives 0.010 (no smoothing 0.009) while keeping still-head jitter
+  low (0.0009 vs 0.0024 without smoothing). Real-video jitter is **not measured**.
+- Inner-mouth protection (images and video) grows the protected polygon by its feather width,
+  so the teeth next to the lips stay the target's (16 FFHQ open-mouth faces: teeth dE to the
+  target 3.87 -> 1.31, inner mouth 5.19 -> 1.82).
+- `--frame-log frames.jsonl` / `video.frame_log`: opt-in per-frame diagnostics (tracking
+  event, detector score, coasting age, landmark agreement, yaw, mouth ratio, gate score and
+  reason, strength, swapped/error). Numbers only: no pixels, landmarks or embeddings. Use it
+  to see why frames were not swapped (e.g. `no_face`, `identity_rejected`, `scene_cut`).
 
 Python: `swapper.swap_video(source="s.jpg", input_video="in.mp4", output_video="out.mp4")`
 returns a `VideoResult` (`frames`, `swapped_frames`, `metadata`). Settings live in the YAML

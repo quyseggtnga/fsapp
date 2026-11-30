@@ -547,6 +547,13 @@ def video(
         ),
     ] = None,
     threads: Annotated[int | None, typer.Option("--threads")] = None,
+    frame_log: Annotated[
+        Path | None,
+        typer.Option(
+            "--frame-log",
+            help="Write per-frame diagnostics (JSON lines, numbers only) to this file.",
+        ),
+    ] = None,
     overwrite: Annotated[
         bool,
         typer.Option(
@@ -578,7 +585,12 @@ def video(
         use_tracking = _parse_bool(tracking, "--tracking")
         interval = 1 if use_tracking is False else detection_interval
         vcfg = load_video_config(
-            config, detection_interval=interval, crf=crf, max_frames=max_frames, workers=workers
+            config,
+            detection_interval=interval,
+            crf=crf,
+            max_frames=max_frames,
+            workers=workers,
+            frame_log=str(frame_log) if frame_log else None,
         )
         with FaceSwapper(cfg) as engine, console.status("processing video...") as status:
 

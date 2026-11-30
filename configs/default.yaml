@@ -77,7 +77,7 @@ video:
   scene_cut_threshold: 0.6  # HSV histogram correlation below this = scene cut
   smoothing: true           # One Euro filter on landmarks (reset at cuts)
   smoothing_min_cutoff: 1.5
-  smoothing_beta: 5.0
+  smoothing_beta: 50.0      # higher = less lag behind a moving head (5 lagged visibly)
   color_smoothing: 0.8      # EMA weight of past color-correction parameters
   mouth_close_ratio: 0.75   # mouth mask hysteresis (off threshold = on * ratio)
   queue_size: 4             # bounded decode/encode queues (frames)

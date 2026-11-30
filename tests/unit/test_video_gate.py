@@ -134,3 +134,26 @@ def test_gate_off_keeps_full_strength():
 def test_acquisition_starts_at_the_frame_score():
     strengths, _ = _run([_update(yaw=1.0, event="acquired"), _update(yaw=1.0)])
     assert strengths == [0.5, 0.5]
+
+
+def test_prepare_frame_fills_the_diagnostics_record():
+    from localfaceswap.core.pipeline import StageTimer
+    from localfaceswap.video.decoder import VideoFrame
+    from localfaceswap.video.processing import _prepare_frame, _Temporal
+
+    cfg = VideoConfig(smoothing=False)
+    temporal = _Temporal(cfg, 0.08, threading.Event())
+    tracker = _ScriptedTracker([_update(event="acquired"), _update(yaw=1.3)])
+    records = []
+    for i in range(2):
+        frame = VideoFrame(index=i, rgb=np.zeros((400, 400, 3), np.uint8), pts=i, time_base=None,
+                           time_s=i / 25.0, rotation=0)  # fmt: skip
+        record: dict = {}
+        _prepare_frame(frame, tracker, temporal, lambda rgb: False, StageTimer(), Counter(), [],
+                       cfg, SwapConfig(), record)  # fmt: skip
+        temporal.color.finish(i)
+        records.append(record)
+    assert records[0]["event"] == "acquired" and records[0]["strength"] == 1.0
+    assert records[1]["gate_reason"] == "pose" and records[1]["yaw"] == pytest.approx(1.3, abs=1e-3)
+    assert {"confidence", "coast_age", "mouth_ratio", "scene_cut"} <= set(records[0])
+    assert not any(isinstance(v, (list, np.ndarray)) for r in records for v in r.values())

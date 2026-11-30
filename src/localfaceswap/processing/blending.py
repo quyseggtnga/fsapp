@@ -136,4 +136,9 @@ def _polygon_alpha(
     cv2.fillPoly(canvas, [np.round(pts).astype(np.int32)], 1.0)
     diag = float(np.linalg.norm(pts.max(axis=0) - pts.min(axis=0)))
     sigma = max(1.0, PROTECT_FEATHER * diag)
+    # grow by the feather width first: otherwise alpha is only 0.5 on the polygon edge and
+    # the teeth next to the lips get swapped (FFHQ open mouths: teeth dE 3.87 -> 1.31)
+    grow = max(1, int(round(sigma)))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1, 2 * grow + 1))
+    canvas = np.asarray(cv2.dilate(canvas, kernel), dtype=np.float32)
     return np.clip(cv2.GaussianBlur(canvas, (0, 0), sigmaX=sigma, sigmaY=sigma), 0.0, 1.0)
