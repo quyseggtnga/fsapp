@@ -87,3 +87,9 @@ video:
   encoder_threads: 2
   enhancement: false        # per-frame restoration (+0.3-3 s/frame on CPU)
   face_shape_morph: false   # per-frame face-shape morph (not temporally smoothed yet)
+  swap_gate: true           # per-frame confidence -> swap fades out/in (no floating face)
+  gate_yaw_start: 0.85      # yaw proxy (0 frontal, ~1 profile): full swap up to here ...
+  gate_yaw_end: 1.15        # ... no swap from here
+  gate_coast_frames: 2      # frames swapped at full strength while the detector misses the face
+  fade_in_frames: 3
+  fade_out_frames: 3

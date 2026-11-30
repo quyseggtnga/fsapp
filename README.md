@@ -159,6 +159,24 @@ audio stream copy -> output validation (frame count, duration, audio streams) ->
   applied to frames (rotated inputs are **NOT TESTED**). Output: `.mp4`, `.mkv`, `.mov`.
 - Per-frame failures keep the original frame and are counted in the result metadata
   (`frame_errors`), together with events, per-stage latency, effective FPS and peak RSS.
+- **Swap gate** (`video.swap_gate`, default on): without it every tracked frame was swapped
+  at full strength, so near-profile heads, faces hidden behind a hand/object (followed only
+  by coasting landmarks) or faces found only by the low fallback detection threshold showed
+  a floating source face that did not sit on the target. Each frame now gets a score in
+  [0, 1], the minimum of: detector confidence (fallback-only scores ramp to 0 at
+  `detection.fallback_threshold`), coasting (full for `gate_coast_frames` = 2 frames, then
+  0), head yaw (106-landmark yaw proxy, full up to `gate_yaw_start` 0.85, 0 at `gate_yaw_end`
+  1.15; on FFHQ smoke/development swaps held up to ~0.8 and showed artefacts from ~0.85) and,
+  on detection frames, agreement of the 106 landmarks with the detector (0.15 -> 0.35
+  inter-ocular distances). The swap strength follows the score, falling over
+  `fade_out_frames` (3) and rising over `fade_in_frames` (3), so the swap fades instead of
+  popping; strength 0 leaves the frame unswapped. `metadata.gate` counts faded/skipped frames
+  and the limiting factor. Synthetic check (real models, FFHQ face, a grey board sliding over
+  the whole face for 14 frames): without the gate the source face was painted on the board
+  while coasting; with the gate the board stays clean and the swap fades back in as the face
+  reappears. Trade-off: during a fade the target's own face shows partly for a few frames
+  (set `fade_in_frames: 1` for an immediate return). Thresholds are initial values; pitch
+  (looking up/down), eating/drinking objects and per-region occlusion are not gated yet.
 
 Python: `swapper.swap_video(source="s.jpg", input_video="in.mp4", output_video="out.mp4")`
 returns a `VideoResult` (`frames`, `swapped_frames`, `metadata`). Settings live in the YAML

@@ -32,13 +32,14 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from localfaceswap.analysis.landmarks import mouth_open_ratio
-from localfaceswap.config import VideoConfig
+from localfaceswap.config import SwapConfig, VideoConfig
 from localfaceswap.core.benchmark import PeakRssSampler, latency_stats
 from localfaceswap.core.pipeline import FaceHints, StageTimer
 from localfaceswap.exceptions import FaceSwapError, OutputWriteError
 from localfaceswap.types import DetectedFace
 from localfaceswap.video.decoder import VideoFrame, iter_frames, probe_video
 from localfaceswap.video.encoder import OUTPUT_EXTENSIONS, VideoEncoder, mux_audio
+from localfaceswap.video.gate import MIN_STRENGTH, SwapGate, frame_score
 from localfaceswap.video.temporal import EmaFilter, Hysteresis, OneEuroFilter, SceneCutDetector
 from localfaceswap.video.tracking import TargetTracker, five_points
 
@@ -172,6 +173,9 @@ class _Temporal:
         self.landmarks = OneEuroFilter(video_cfg.smoothing_min_cutoff, video_cfg.smoothing_beta)
         self.color = OrderedColor(EmaFilter(video_cfg.color_smoothing), stop)
         self.mouth = Hysteresis(mouth_on, mouth_on * video_cfg.mouth_close_ratio)
+        # swap gate: kept across track losses (it fades back in), reset only explicitly
+        self.gate = SwapGate(video_cfg.fade_in_frames, video_cfg.fade_out_frames)
+        self.gate_stats: Counter[str] = Counter()
 
     def reset(self, index: int) -> None:
         """Reset at frame ``index`` (the colour filter resets at that frame's turn)."""
@@ -312,7 +316,7 @@ def swap_video(
             t0 = time.perf_counter()
             timer = StageTimer()
             face, hints = _prepare_frame(
-                frame, tracker, temporal, cuts, timer, events, similarities, video_cfg
+                frame, tracker, temporal, cuts, timer, events, similarities, video_cfg, cfg
             )
             job = _Job(frame, timer, face, hints, (time.perf_counter() - t0) * 1000.0)
             outcome: Future[_Outcome] | _Outcome
@@ -370,6 +374,7 @@ def swap_video(
         "swapped_frames": swapped,
         "passthrough_frames": processed - swapped,
         "events": dict(events),
+        "gate": dict(temporal.gate_stats),
         "frame_errors": dict(frame_errors),
         "target_identity_similarity_mean": (
             round(float(np.mean(similarities)), 4) if similarities else None
@@ -409,6 +414,7 @@ def _prepare_frame(
     events: Counter[str],
     similarities: list[float],
     video_cfg: VideoConfig,
+    swap_cfg: SwapConfig,
 ) -> tuple[DetectedFace | None, FaceHints | None]:
     """Sequential part of a frame (frame order): scene cut, tracking, temporal smoothing."""
     rgb = frame.rgb
@@ -424,6 +430,8 @@ def _prepare_frame(
     if update.identity_similarity is not None:
         similarities.append(update.identity_similarity)
     if update.face is None or update.points is None:
+        if video_cfg.swap_gate:
+            temporal.gate.step(0.0)
         return None, None
     if update.reacquired:
         temporal.reset(frame.index)
@@ -434,12 +442,28 @@ def _prepare_frame(
     face = DetectedFace(
         bbox=update.face.bbox, landmarks=five_points(points), confidence=update.face.confidence
     )
+    strength = 1.0
+    if video_cfg.swap_gate:
+        score = frame_score(
+            points, face.confidence, update.coast_age, update.landmark_error, swap_cfg, video_cfg
+        )
+        if cut or update.event == "acquired":
+            temporal.gate.reset(score.value)  # nothing to fade from
+        strength = temporal.gate.step(score.value)
+        if score.value < 1.0:
+            temporal.gate_stats[f"limited_by_{score.reason}"] += 1
+        if strength < MIN_STRENGTH:
+            temporal.gate_stats["skipped"] += 1
+            return None, None
+        if strength < 1.0:
+            temporal.gate_stats["faded"] += 1
     hints = FaceHints(
         points106=points,
         mouth_open=temporal.mouth(mouth_open_ratio(points)),
         enhance=video_cfg.enhancement,
         reshape=video_cfg.face_shape_morph,
         color_filter=temporal.color.for_frame(frame.index),
+        strength=strength,
     )
     return face, hints
 

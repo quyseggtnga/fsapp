@@ -48,6 +48,9 @@ class TrackUpdate:
     reacquired: bool
     event: str
     identity_similarity: float | None = None
+    coast_age: int = 0  # frames since the detector lost the tracked face (0: not coasting)
+    # detection frames: 106-point landmarks vs the detector's 5 points (inter-ocular units)
+    landmark_error: float | None = None
 
 
 def five_points(points106: np.ndarray) -> np.ndarray:
@@ -126,6 +129,8 @@ class TargetTracker:
         if self.active and not force_detect and not due:
             tracked = self._track(rgb)
             if tracked is not None:
+                if self._coast_since is not None:  # between misses of an ongoing coast
+                    tracked.coast_age = index - self._coast_since + 1
                 return tracked
         return self._detect_and_associate(rgb, index)
 
@@ -162,7 +167,7 @@ class TargetTracker:
         if tracked is None:
             return None
         return TrackUpdate(tracked.face, tracked.points, detected=True, reacquired=False,
-                           event="coasted")  # fmt: skip
+                           event="coasted", coast_age=index - self._coast_since + 1)  # fmt: skip
 
     @staticmethod
     def _unambiguous(
@@ -245,6 +250,9 @@ class TargetTracker:
                 else ("reacquired_by_position" if spatial else "reacquired")
             )
         points = self._landmarker.estimate(rgb, chosen)
+        agreement = float(
+            np.linalg.norm(five_points(points) - chosen.landmarks, axis=1).mean()
+        ) / max(_iod(points), 1e-6)
         pcx, pcy, psize = _points_box(points)
         dcx = (chosen.bbox[0] + chosen.bbox[2]) / 2
         dcy = (chosen.bbox[1] + chosen.bbox[3]) / 2
@@ -263,4 +271,5 @@ class TargetTracker:
             reacquired=not was_active,
             event=event,
             identity_similarity=similarity,
+            landmark_error=agreement,
         )

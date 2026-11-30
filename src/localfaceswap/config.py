@@ -332,6 +332,23 @@ class VideoConfig(BaseModel):
     enhancement: bool = False
     # Per-frame face-shape morph (needs temporal smoothing work); off by default for video.
     face_shape_morph: bool = False
+    # Swap gate: per-frame confidence (detector score, coasting, head yaw, landmark
+    # agreement) -> swap strength that fades out in fade_out_frames and back in over
+    # fade_in_frames; frames scored 0 are left unswapped (no floating face on profiles,
+    # mostly hidden or lost faces). Yaw = 106-landmark yaw proxy (0 frontal, ~1 profile);
+    # FFHQ smoke/development swaps hold up to ~0.8 (initial values, see README).
+    swap_gate: bool = True
+    gate_yaw_start: float = Field(default=0.85, ge=0.0, le=2.0)
+    gate_yaw_end: float = Field(default=1.15, ge=0.0, le=2.0)
+    gate_coast_frames: int = Field(default=2, ge=0, le=300)  # coasting frames at full strength
+    fade_in_frames: int = Field(default=3, ge=1, le=60)
+    fade_out_frames: int = Field(default=3, ge=1, le=60)
+
+    @model_validator(mode="after")
+    def _yaw_ramp_order(self) -> VideoConfig:
+        if self.gate_yaw_end < self.gate_yaw_start:
+            raise ValueError("gate_yaw_end must be >= gate_yaw_start")
+        return self
 
 
 def read_video_yaml(path: str | os.PathLike[str] | None) -> dict[str, Any]:

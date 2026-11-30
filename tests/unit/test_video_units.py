@@ -486,3 +486,29 @@ def test_position_reacquisition_has_limits():
     tracker.reset(scene_cut=True)
     world.faces = [(_face(150, 150), other)]
     assert tracker.update(rgb, 1, force_detect=True).event == "identity_rejected"
+
+
+def test_tracker_reports_coast_age_and_landmark_agreement():
+    rgb = np.zeros((300, 400, 3), np.uint8)
+    world = OccludedWorld()
+    world.faces = [(_face(150, 150), np.eye(4)[0])]
+    tracker = _occl_tracker(world, interval=1, coast=4)
+    first = tracker.update(rgb, 0)
+    assert first.event == "acquired" and first.coast_age == 0
+    assert first.landmark_error is not None and first.landmark_error < 1e-6  # same 5 points
+    world.hidden = True
+    ages = [tracker.update(rgb, i).coast_age for i in range(1, 4)]
+    assert ages == [1, 2, 3]
+
+
+def test_tracked_frames_between_coast_detections_keep_the_coast_age():
+    rgb = np.zeros((300, 400, 3), np.uint8)
+    world = OccludedWorld()
+    world.faces = [(_face(150, 150), np.eye(4)[0])]
+    tracker = _occl_tracker(world, interval=2, coast=8)
+    tracker.update(rgb, 0)
+    world.hidden = True
+    updates = [tracker.update(rgb, i) for i in range(1, 7)]
+    assert [u.event for u in updates] == ["tracked", "coasted", "tracked", "coasted", "tracked",
+                                          "coasted"]  # fmt: skip
+    assert [u.coast_age for u in updates] == [0, 1, 2, 3, 4, 5]

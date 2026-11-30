@@ -134,6 +134,7 @@ class FaceHints:
     enhance: bool | None = None  # override config.enhancement (video default: off)
     reshape: bool | None = None  # override face_shape_morph > 0 (video default: off)
     color_filter: Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]] | None = None
+    strength: float = 1.0  # video swap gate: 1 = full swap, <1 = mixed with the original
 
 
 # Hands kept from the target only when they come within this share of the face size of
@@ -152,6 +153,17 @@ def _remove_hands(crop: np.ndarray, hand_alpha: np.ndarray, forward: np.ndarray)
     hole = cv2.dilate(hole.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
     filled = membrane_fill(crop, hole)
     return np.clip(filled + 0.5, 0, 255).astype(np.uint8)
+
+
+def _mix(
+    original: np.ndarray, swapped: np.ndarray, strength: float, roi: tuple[int, int, int, int]
+) -> np.ndarray:
+    """original + strength * (swapped - original), inside ``roi`` (the only changed area)."""
+    x0, y0, x1, y1 = roi
+    out = swapped.copy()
+    a, b = original[y0:y1, x0:x1].astype(np.float32), swapped[y0:y1, x0:x1].astype(np.float32)
+    out[y0:y1, x0:x1] = np.clip(a + float(strength) * (b - a) + 0.5, 0, 255).astype(np.uint8)
+    return out
 
 
 def _keep_target(result: np.ndarray, target: np.ndarray, alpha: np.ndarray) -> np.ndarray:
@@ -544,6 +556,9 @@ class SwapPipeline:
                 result = _keep_target(result, original_target, hand_alpha)
         if hand_info:
             mask_info["hands"] = hand_info
+        if hints.strength < 1.0:
+            result = _mix(original_target, result, hints.strength, roi)
+            mask_info["strength"] = round(hints.strength, 3)
         with timer.stage("output_validation"):
             checks = validate_output(result, original_target, roi)
         if cfg.debug_dir:
