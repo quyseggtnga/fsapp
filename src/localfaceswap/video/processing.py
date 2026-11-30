@@ -42,6 +42,7 @@ from localfaceswap.types import DetectedFace
 from localfaceswap.video.decoder import VideoFrame, iter_frames, probe_video
 from localfaceswap.video.encoder import OUTPUT_EXTENSIONS, VideoEncoder, mux_audio
 from localfaceswap.video.gate import MIN_STRENGTH, SwapGate, frame_score
+from localfaceswap.video.occlusion import TemporalOcclusion
 from localfaceswap.video.temporal import EmaFilter, Hysteresis, OneEuroFilter, SceneCutDetector
 from localfaceswap.video.tracking import TargetTracker, five_points
 
@@ -178,12 +179,21 @@ class _Temporal:
         # swap gate: kept across track losses (it fades back in), reset only explicitly
         self.gate = SwapGate(video_cfg.fade_in_frames, video_cfg.fade_out_frames)
         self.gate_stats: Counter[str] = Counter()
+        self.occlusion = (
+            TemporalOcclusion(
+                video_cfg.occlusion_threshold, video_cfg.occlusion_warmup, video_cfg.occlusion_rate
+            )
+            if video_cfg.temporal_occlusion
+            else None
+        )
 
     def reset(self, index: int) -> None:
         """Reset at frame ``index`` (the colour filter resets at that frame's turn)."""
         self.landmarks.reset()
         self.color.reset_at(index)
         self.mouth.reset()
+        if self.occlusion is not None:
+            self.occlusion.reset()
 
 
 @dataclass
@@ -501,6 +511,16 @@ def _prepare_frame(
     ratio = mouth_open_ratio(points)
     if record is not None:
         record["mouth_ratio"] = round(ratio, 4)
+    occluder = None
+    if temporal.occlusion is not None:
+        with timer.stage("temporal_occlusion"):
+            occluder, share = temporal.occlusion.update(
+                frame.rgb, five_points(points), points, learn=strength >= 0.999
+            )
+        if occluder is not None:
+            temporal.gate_stats["occluder_frames"] += 1
+        if record is not None:
+            record["occluded_skin"] = round(share, 3)
     hints = FaceHints(
         points106=points,
         mouth_open=temporal.mouth(ratio),
@@ -508,6 +528,7 @@ def _prepare_frame(
         reshape=video_cfg.face_shape_morph,
         color_filter=temporal.color.for_frame(frame.index),
         strength=strength,
+        occluder_alpha=occluder,
     )
     return face, hints
 

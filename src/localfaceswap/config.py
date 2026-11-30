@@ -348,6 +348,12 @@ class VideoConfig(BaseModel):
     gate_coast_frames: int = Field(default=2, ge=0, le=300)  # coasting frames at full strength
     fade_in_frames: int = Field(default=3, ge=1, le=60)
     fade_out_frames: int = Field(default=3, ge=1, le=60)
+    # Temporal occluder detection: running clean-face model in face coordinates; skin that
+    # suddenly deviates (an object passing over the face) is kept from the target.
+    temporal_occlusion: bool = False
+    occlusion_threshold: float = Field(default=4.0, gt=0.0)  # deviation (in spreads) to flag
+    occlusion_warmup: int = Field(default=5, ge=1, le=300)  # frames that only learn
+    occlusion_rate: float = Field(default=0.1, gt=0.0, le=1.0)  # model update per frame
 
     @model_validator(mode="after")
     def _yaw_ramp_order(self) -> VideoConfig:

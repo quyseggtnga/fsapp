@@ -135,6 +135,8 @@ class FaceHints:
     reshape: bool | None = None  # override face_shape_morph > 0 (video default: off)
     color_filter: Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]] | None = None
     strength: float = 1.0  # video swap gate: 1 = full swap, <1 = mixed with the original
+    # video temporal occluders: soft mask (image size) of pixels kept from the target
+    occluder_alpha: np.ndarray | None = None
 
 
 # Hands kept from the target only when they come within this share of the face size of
@@ -403,6 +405,12 @@ class SwapPipeline:
         morph_roi: tuple[int, int, int, int] | None = None
         reshape = hints.reshape if hints.reshape is not None else cfg.face_shape_morph > 0
         hand_alpha, hand_info = self._hands(original_target, face, timer)
+        if hints.occluder_alpha is not None:  # hands and temporal occluders share one path
+            hand_alpha = (
+                hints.occluder_alpha
+                if hand_alpha is None
+                else np.maximum(hand_alpha, hints.occluder_alpha)
+            )
         if hand_alpha is not None and reshape:
             reshape = False  # the jaw morph would drag fingers lying on the face
             hand_info["morph_skipped"] = True

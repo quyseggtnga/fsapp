@@ -93,3 +93,7 @@ video:
   gate_coast_frames: 2      # frames swapped at full strength while the detector misses the face
   fade_in_frames: 3
   fade_out_frames: 3
+  temporal_occlusion: false # objects passing over the face are kept (running clean-face model)
+  occlusion_threshold: 4.0  # deviation (in learned spreads) that marks an occluder
+  occlusion_warmup: 5       # frames that only learn after a start/scene cut
+  occlusion_rate: 0.1       # model update per frame

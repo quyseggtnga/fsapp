@@ -185,6 +185,23 @@ audio stream copy -> output validation (frame count, duration, audio streams) ->
 - Inner-mouth protection (images and video) grows the protected polygon by its feather width,
   so the teeth next to the lips stay the target's (16 FFHQ open-mouth faces: teeth dE to the
   target 3.87 -> 1.31, inner mouth 5.19 -> 1.82).
+- **Temporal occluders** (`video.temporal_occlusion`, opt-in; on in the Colab notebook):
+  objects passing over the face (hair, a cup, a microphone) are often labelled skin by
+  BiSeNet, so the swap painted face over them. A running clean-face model in face
+  coordinates (canonical 128 px crop, per-pixel mean and spread in LAB, lighting offset from
+  the least-changed skin) flags skin that suddenly deviates (`occlusion_threshold` 4 spreads,
+  hysteresis, small specks dropped); eyes/brows/mouth are flagged only with a 1.5x stronger
+  deviation and when connected to an object found on the skin (never blinks or speech on
+  their own). Flagged pixels follow the hand path: filled before the swap, target pixels
+  pasted back after. The model never learns under flagged pixels, restarts at scene cuts /
+  re-acquisition and when more than half of the skin deviates for >15 frames. Synthetic
+  clips (real models, moving FFHQ face, objects crossing the lower face, 20 fps): object
+  pixels painted over inside the swap area 10.8% -> 1.7% (textured object), 16.0% -> 4.9%
+  (hair lock), 2.2% -> 2.9% (flat skin-coloured object: colour cannot separate it); the
+  clip without objects was pixel-identical (nothing flagged). ~8 ms/frame (1080p, CPU).
+  Limits: an object present when the model starts is learned as face; expressions that
+  change the cheeks strongly (broad smile) are **not evaluated** and may keep some target
+  skin; `frame_log` reports `occluded_skin` per frame.
 - `--frame-log frames.jsonl` / `video.frame_log`: opt-in per-frame diagnostics (tracking
   event, detector score, coasting age, landmark agreement, yaw, mouth ratio, gate score and
   reason, strength, swapped/error). Numbers only: no pixels, landmarks or embeddings. Use it
