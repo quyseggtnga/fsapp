@@ -218,8 +218,12 @@ Applies to images, batches and video. `metadata.target.mask.swap_passes` reports
 skin-coloured fingers on the face (a hand under the chin, a finger on the cheek, a hand
 holding a phone) pass the colour skin guard and BiSeNet (no hand class), so the swap painted
 face over them. The MediaPipe hand landmarker (palm detector on face-centred squares of 1.5/2/3
-face sizes + 21 landmarks) gives a hand silhouette; where it overlaps the face, the target's
-hand pixels are kept after swap/restoration and the jaw morph is skipped for that face.
+face sizes + 21 landmarks) gives a tight hand silhouette (palm + tapered finger capsules,
+0.9/0.8/0.72 of the knuckle pitch per phalanx, small margin). Where it overlaps the face, the
+hand is filled in (membrane fill) in the aligned crop *before* the swap, so InSwapper does not
+render a blurred, too-wide copy of the fingers; the target's real hand pixels are pasted back
+after swap/restoration, and the jaw morph is skipped for that face. (A first version used a
+~1.3x finger width that kept a band of target face skin around the hand.)
 Measured (FFHQ smoke/development, `high`): on 5 real hands over faces the hand-region dE to
 the target went from 1.5-30 to <= 0.5, identity proxy change -0.008 .. +0.003; on the 50
 development pairs 1 pair has a hand (activated), the other 49 outputs are pixel-identical;

@@ -47,13 +47,15 @@ PALM_ROI_SHIFT = -0.5
 # Landmarks -> refined ROI (MediaPipe hand_landmarks_to_roi).
 LM_ROI_SCALE = 2.0
 LM_ROI_SHIFT = -0.1
-# Hand silhouette from landmarks.
+# Hand silhouette from landmarks. Widths are fractions of the median MCP spacing
+# (index-middle, middle-ring, ring-pinky knuckles), i.e. of the finger pitch: proximal,
+# middle and distal phalanx (fingers taper); the thumb chain CMC-MCP-IP-tip.
 FINGERS = ((1, 2, 3, 4), (5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16), (17, 18, 19, 20))
-PALM = (0, 1, 2, 5, 9, 13, 17)
-FINGER_WIDTH = 1.0  # x median MCP spacing (index-middle, middle-ring, ring-pinky)
-THUMB_WIDTH = 1.15  # x finger width
-TIP_EXTENSION = 0.45  # fingertip pad beyond the tip landmark (x finger width)
-MASK_MARGIN = 0.15  # silhouette grown by this x finger width (landmark error)
+FINGER_WIDTHS = (0.9, 0.8, 0.72)
+THUMB_WIDTHS = (1.0, 0.95, 0.82)
+PALM = (0, 1, 5, 9, 13, 17)  # thumb MCP (2) excluded: a spread thumb would span face skin
+MASK_MARGIN = 0.05  # silhouette grown by this x MCP spacing (landmark error)
+GAP_CLOSE = 0.25  # close slivers between touching fingers narrower than this x MCP spacing
 
 
 @dataclass(frozen=True)
@@ -274,31 +276,36 @@ def _points_box(points: np.ndarray) -> np.ndarray:
     return np.concatenate([points.min(0), points.max(0)]).astype(np.float64)
 
 
+def _capsule(mask: np.ndarray, a: np.ndarray, b: np.ndarray, width: float) -> None:
+    radius = max(1, int(round(width / 2)))
+    pa, pb = tuple(np.round(a).astype(int)), tuple(np.round(b).astype(int))
+    cv2.line(mask, pa, pb, 1, 2 * radius)
+    cv2.circle(mask, pa, radius, 1, -1)  # round joints and fingertip
+    cv2.circle(mask, pb, radius, 1, -1)
+
+
 def hand_mask(hands: list[Hand], shape: tuple[int, int]) -> np.ndarray:
-    """uint8 silhouette (0/1) of the hands: palm polygon + finger capsules."""
+    """uint8 silhouette (0/1) of the hands: palm polygon + tapered finger capsules."""
     mask = np.zeros(shape, np.uint8)
     for hand in hands:
         pts = np.asarray(hand.points, np.float64)
-        spacing = np.median(
-            [np.linalg.norm(pts[a] - pts[b]) for a, b in ((5, 9), (9, 13), (13, 17))]
+        spacing = max(
+            2.0,
+            float(
+                np.median([np.linalg.norm(pts[a] - pts[b]) for a, b in ((5, 9), (9, 13), (13, 17))])
+            ),
         )
-        width = max(2.0, FINGER_WIDTH * float(spacing))
-        grow = MASK_MARGIN * width
+        grow = 2.0 * MASK_MARGIN * spacing
+        one = np.zeros(shape, np.uint8)
         palm = cv2.convexHull(np.round(pts[list(PALM)]).astype(np.int32))
-        cv2.fillConvexPoly(mask, palm, 1)
+        cv2.fillConvexPoly(one, palm, 1)
         if grow >= 1:
-            cv2.polylines(mask, [palm], True, 1, max(1, int(round(2 * grow))))
+            cv2.polylines(one, [palm], True, 1, max(1, int(round(grow))))
         for finger in FINGERS:
-            w = width * (THUMB_WIDTH if finger[0] == 1 else 1.0) + 2 * grow
-            chain = [pts[0] if finger[0] == 1 else pts[finger[0]]] + [pts[i] for i in finger]
-            tip_dir = chain[-1] - chain[-2]
-            norm = np.linalg.norm(tip_dir)
-            if norm > 1e-6:
-                chain.append(chain[-1] + tip_dir / norm * TIP_EXTENSION * width)
-            for a, b in zip(chain[:-1], chain[1:], strict=True):
-                cv2.line(mask, tuple(np.round(a).astype(int)), tuple(np.round(b).astype(int)), 1,
-                         max(1, int(round(w))), lineType=cv2.LINE_AA)  # fmt: skip
-            cv2.circle(
-                mask, tuple(np.round(chain[-1]).astype(int)), max(1, int(round(w / 2))), 1, -1
-            )
+            widths = THUMB_WIDTHS if finger[0] == 1 else FINGER_WIDTHS
+            for k, (a, b) in enumerate(zip(finger[:-1], finger[1:], strict=True)):
+                _capsule(one, pts[a], pts[b], widths[k] * spacing + grow)
+        size = max(1, int(round(GAP_CLOSE * spacing)))
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+        mask |= np.asarray(cv2.morphologyEx(one, cv2.MORPH_CLOSE, kernel), np.uint8)
     return mask

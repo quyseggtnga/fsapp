@@ -447,3 +447,25 @@ def test_hand_protection_without_hands_changes_nothing():
 def test_hand_protection_requires_the_model():
     with pytest.raises(ConfigError):
         _pipe_with_hands(None)
+
+
+def test_remove_hands_fills_only_the_hand_region():
+    from localfaceswap.analysis.alignment import align_face
+    from localfaceswap.core.pipeline import _remove_hands
+
+    target = np.full((400, 600, 3), (200, 150, 120), np.uint8)
+    target[150:260, 260:300] = (60, 200, 60)  # a "finger" of another colour on the face
+    alpha = np.zeros(target.shape[:2], np.float32)
+    alpha[146:264, 256:304] = 1.0
+    aligned = align_face(target, face_at(300, 200, 0.9).landmarks, arcface_template(128), 128)
+    filled = _remove_hands(aligned.crop, alpha, aligned.forward)
+    assert filled.shape == aligned.crop.shape and filled.dtype == np.uint8
+    green = (filled[..., 1].astype(int) - filled[..., 0].astype(int)) > 60
+    assert not green.any()  # the hand is gone from the swap input
+    import cv2
+
+    hole = cv2.warpAffine(alpha, aligned.forward, (128, 128)) > 0
+    outside = cv2.dilate(hole.astype(np.uint8), np.ones((5, 5), np.uint8)) == 0
+    assert outside.any() and np.array_equal(filled[outside], aligned.crop[outside])
+    no_hand = _remove_hands(aligned.crop, np.zeros_like(alpha), aligned.forward)
+    assert no_hand is aligned.crop

@@ -51,6 +51,7 @@ from localfaceswap.processing.face_shape import (
     target_contour,
     warp_contour,
 )
+from localfaceswap.processing.inpaint import membrane_fill
 from localfaceswap.processing.lip_color import match_lip_color
 from localfaceswap.processing.masks import generate_mask, landmark_mask
 from localfaceswap.processing.quality import validate_output
@@ -139,6 +140,18 @@ class FaceHints:
 # the face box; edge feather sigma as a share of the face size.
 HAND_FACE_MARGIN = 0.1
 HAND_FEATHER = 0.004
+HAND_FILL_THRESHOLD = 0.1  # crop pixels counted as hand for the pre-swap fill
+
+
+def _remove_hands(crop: np.ndarray, hand_alpha: np.ndarray, forward: np.ndarray) -> np.ndarray:
+    """Aligned crop with the hand pixels filled from the surrounding face (membrane fill)."""
+    size = crop.shape[1], crop.shape[0]
+    hole = cv2.warpAffine(hand_alpha, forward, size, flags=cv2.INTER_LINEAR) > HAND_FILL_THRESHOLD
+    if not hole.any() or hole.all():
+        return crop
+    hole = cv2.dilate(hole.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    filled = membrane_fill(crop, hole)
+    return np.clip(filled + 0.5, 0, 255).astype(np.uint8)
 
 
 def _keep_target(result: np.ndarray, target: np.ndarray, alpha: np.ndarray) -> np.ndarray:
@@ -403,7 +416,12 @@ class SwapPipeline:
             )
         with timer.stage("swap_inference"):
             passes = cfg.swap_passes
-            swapped = aligned.crop
+            # hands over the face are filled in before the swap (InSwapper would render a
+            # blurred copy wider than the real hand); the real hand is pasted back at the end
+            reference = aligned.crop
+            if hand_alpha is not None:
+                reference = _remove_hands(aligned.crop, hand_alpha, aligned.forward)
+            swapped = reference
             for _ in range(passes):  # pass 2 re-swaps the swapped crop (stronger identity)
                 swapped = self.run_swap(identity.latent, swapped, factor)
             if swapped.shape != aligned.crop.shape or swapped.dtype != np.uint8:
@@ -464,19 +482,19 @@ class SwapPipeline:
                 # local transfer needs landmarks; video keeps the temporally smoothed global mode
                 if cfg.color_mode == "local" and points is not None and hints.color_filter is None:
                     weights = local_color_weights(
-                        swapped, aligned.crop, apply_affine(aligned.forward, points)
+                        swapped, reference, apply_affine(aligned.forward, points)
                     )
                 if weights is not None:
                     swapped, color_params = match_color_local(
                         swapped,
-                        aligned.crop,
+                        reference,
                         weights[0] * aligned.valid_mask,
                         weights[1] * aligned.valid_mask,
                     )
                 else:
                     stats_mask = stats_base * aligned.valid_mask
                     swapped, color_params = match_color_lab(
-                        swapped, aligned.crop, stats_mask, params_filter=hints.color_filter
+                        swapped, reference, stats_mask, params_filter=hints.color_filter
                     )
         if self.parser is not None and cfg.lip_color_match > 0:
             with timer.stage("lip_color"):
