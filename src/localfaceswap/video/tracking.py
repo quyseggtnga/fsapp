@@ -249,6 +249,39 @@ class TargetTracker:
                 if was_active
                 else ("reacquired_by_position" if spatial else "reacquired")
             )
+        return self._accept(rgb, chosen, event, was_active, similarity)
+
+    def continue_through_cut(self, rgb: np.ndarray, index: int) -> TrackUpdate | None:
+        """A scene-cut candidate that is not a cut for the target (a lighting flash, a fast
+        exposure change): the tracked face is still the only face at its predicted place
+        and ArcFace confirms the identity. Returns the continued track, else None (the
+        caller then treats the frame as a real cut)."""
+        if not self.active or self._points is None or self.reference is None:
+            return None
+        self._now = index
+        self._last_detection = index
+        faces = self._detect(rgb)
+        if not faces:
+            return None
+        predicted = self._box_from_points(self._points)
+        match = self._unambiguous(sorted(faces, key=lambda f: -_iou(f.bbox, predicted)),
+                                  predicted)  # fmt: skip
+        if match is None:
+            return None
+        similarity = float(np.dot(self.reference, self._embed(rgb, match)))
+        if similarity < self._video_cfg.identity_threshold:
+            return None
+        return self._accept(rgb, match, "cut_ignored", True, similarity)
+
+    def _accept(
+        self,
+        rgb: np.ndarray,
+        chosen: DetectedFace,
+        event: str,
+        was_active: bool,
+        similarity: float | None,
+    ) -> TrackUpdate:
+        """Make ``chosen`` the tracked face (landmarks, box model, state)."""
         points = self._landmarker.estimate(rgb, chosen)
         agreement = float(
             np.linalg.norm(five_points(points) - chosen.landmarks, axis=1).mean()

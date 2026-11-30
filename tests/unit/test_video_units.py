@@ -512,3 +512,45 @@ def test_tracked_frames_between_coast_detections_keep_the_coast_age():
     assert [u.event for u in updates] == ["tracked", "coasted", "tracked", "coasted", "tracked",
                                           "coasted"]  # fmt: skip
     assert [u.coast_age for u in updates] == [0, 1, 2, 3, 4, 5]
+
+
+def test_scene_cut_candidate_with_the_same_face_is_ignored():
+    rgb = np.zeros((300, 400, 3), np.uint8)
+    me, other = np.eye(4)[0], np.eye(4)[1]
+    world = FakeWorld()
+    world.faces = [(_face(150, 150), me)]
+    tracker = _tracker(world)
+    tracker.update(rgb, 0)
+    update = tracker.continue_through_cut(rgb, 1)  # lighting flash: same person, same place
+    assert update is not None and update.event == "cut_ignored" and tracker.active
+    assert update.identity_similarity == pytest.approx(1.0)
+    world.faces = [(_face(150, 150), other)]  # a real cut to another person at that place
+    assert tracker.continue_through_cut(rgb, 2) is None
+    world.faces = []
+    assert tracker.continue_through_cut(rgb, 3) is None
+
+
+def test_prepare_frame_keeps_temporal_state_through_a_false_cut():
+    import threading
+    from collections import Counter
+
+    from localfaceswap.core.pipeline import StageTimer
+    from localfaceswap.video.decoder import VideoFrame
+    from localfaceswap.video.processing import _prepare_frame, _Temporal
+
+    world = FakeWorld()
+    world.faces = [(_face(150, 150), np.eye(4)[0])]
+    tracker = _tracker(world)
+    cfg = VideoConfig(smoothing=False, swap_gate=False)
+    temporal = _Temporal(cfg, 0.08, threading.Event())
+    events: Counter[str] = Counter()
+    cut_at = {2}
+    for i in range(4):
+        frame = VideoFrame(index=i, rgb=np.zeros((300, 400, 3), np.uint8), pts=i,
+                           time_base=None, time_s=i / 25.0, rotation=0)  # fmt: skip
+        face, _ = _prepare_frame(frame, tracker, temporal, lambda rgb, i=i: i in cut_at,
+                                 StageTimer(), events, [], cfg, SwapConfig())  # fmt: skip
+        temporal.color.finish(i)
+        assert face is not None
+    assert events["scene_cut_ignored"] == 1 and events["scene_cut"] == 0
+    assert events["cut_ignored"] == 1

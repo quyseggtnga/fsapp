@@ -181,7 +181,10 @@ class _Temporal:
         self.gate_stats: Counter[str] = Counter()
         self.occlusion = (
             TemporalOcclusion(
-                video_cfg.occlusion_threshold, video_cfg.occlusion_warmup, video_cfg.occlusion_rate
+                video_cfg.occlusion_threshold,
+                video_cfg.occlusion_warmup,
+                video_cfg.occlusion_rate,
+                max_frames=video_cfg.occlusion_max_frames,
             )
             if video_cfg.temporal_occlusion
             else None
@@ -449,12 +452,22 @@ def _prepare_frame(
     rgb = frame.rgb
     with timer.stage("scene_cut"):
         cut = cuts(rgb)
+    continued = None
+    if cut:  # same face, same place, same person: a lighting change, not a cut
+        with timer.stage("tracking"):
+            continued = tracker.continue_through_cut(rgb, frame.index)
+        if continued is not None:
+            events["scene_cut_ignored"] += 1
+            cut = False
     if cut:
         events["scene_cut"] += 1
         tracker.reset(scene_cut=True)
         temporal.reset(frame.index)
-    with timer.stage("tracking"):
-        update = tracker.update(rgb, frame.index, force_detect=cut)
+    if continued is not None:
+        update = continued
+    else:
+        with timer.stage("tracking"):
+            update = tracker.update(rgb, frame.index, force_detect=cut)
     events[update.event] += 1
     if record is not None:
         record.update(

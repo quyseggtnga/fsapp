@@ -354,6 +354,9 @@ class VideoConfig(BaseModel):
     occlusion_threshold: float = Field(default=4.0, gt=0.0)  # deviation (in spreads) to flag
     occlusion_warmup: int = Field(default=5, ge=1, le=300)  # frames that only learn
     occlusion_rate: float = Field(default=0.1, gt=0.0, le=1.0)  # model update per frame
+    # A pixel flagged for longer than this is learned again (fast): passing objects last
+    # seconds, while a persistent change (head turn, light) must not keep target skin.
+    occlusion_max_frames: int = Field(default=45, ge=1, le=10000)
 
     @model_validator(mode="after")
     def _yaw_ramp_order(self) -> VideoConfig:

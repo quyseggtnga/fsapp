@@ -97,3 +97,4 @@ video:
   occlusion_threshold: 4.0  # deviation (in learned spreads) that marks an occluder
   occlusion_warmup: 5       # frames that only learn after a start/scene cut
   occlusion_rate: 0.1       # model update per frame
+  occlusion_max_frames: 45  # flagged longer than this = not a passing object -> learned again

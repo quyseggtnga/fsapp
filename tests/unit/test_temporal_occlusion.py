@@ -139,3 +139,15 @@ def test_an_object_crossing_cheek_and_eye_is_kept_across_the_eye(model):
     assert alpha is not None
     assert alpha[ey, ex] > 0.9  # the part over the eye is kept too
     assert alpha[int(CY + 0.3 * R), ex] > 0.9
+
+
+def test_a_persistent_change_is_released_after_max_frames():
+    model = TemporalOcclusion(threshold=4.0, warmup=5, rate=0.1, max_frames=10)
+    pts = _learn(model)
+    cheek = (CX - 0.5 * R, CY + 0.2 * R, (60, 60, 160))  # stays forever (e.g. new shading)
+    flagged = []
+    for i in range(40):
+        alpha, _ = model.update(_frame(80 + i, disc=cheek), five_points(pts), pts)
+        flagged.append(alpha is not None)
+    assert all(flagged[:10])  # a passing object would still be kept
+    assert not any(flagged[-10:])  # a lasting change is learned: the swap comes back

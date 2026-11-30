@@ -202,6 +202,17 @@ audio stream copy -> output validation (frame count, duration, audio streams) ->
   Limits: an object present when the model starts is learned as face; expressions that
   change the cheeks strongly (broad smile) are **not evaluated** and may keep some target
   skin; `frame_log` reports `occluded_skin` per frame.
+  Flags expire: a pixel flagged for more than `occlusion_max_frames` (45) consecutive frames
+  is learned again quickly. A real frame log (912 frames) showed a region flagged for 367
+  frames that grew slowly while the head turned: the model never learned under its flags,
+  so target skin stayed there; with the expiry such a region is released after ~1.5 s.
+- **False scene cuts**: the histogram cut detector also fires on stage lights / exposure
+  flashes (the same real log: 4 cuts, each followed by a re-acquisition of the same face).
+  A cut reset smoothing, colour and occlusion state and forced an ArcFace re-check (a failed
+  check left frames unswapped). Now a cut candidate is ignored when the tracked face is
+  still the only face at its predicted place and ArcFace confirms the identity (events
+  `scene_cut_ignored` / `cut_ignored`); a cut to another person is still a cut. Synthetic
+  flash clip (real models): 4 candidates, all ignored, 40/40 frames swapped.
 - `--frame-log frames.jsonl` / `video.frame_log`: opt-in per-frame diagnostics (tracking
   event, detector score, coasting age, landmark agreement, yaw, mouth ratio, gate score and
   reason, strength, swapped/error). Numbers only: no pixels, landmarks or embeddings. Use it

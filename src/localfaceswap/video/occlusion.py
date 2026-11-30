@@ -18,6 +18,9 @@ mean and spread of the target's appearance and flags pixels that suddenly deviat
   over most of the face does not become the reference. While more than half of the skin
   deviates the model stops learning; if that lasts (head turn, lighting cut) it restarts.
 * The first ``warmup`` frames after a (re)start only learn.
+* Flags expire: a pixel flagged for more than ``max_frames`` consecutive frames is learned
+  again quickly (a passing object lasts seconds; a slowly growing region that stays flagged
+  is a pose/lighting change, which must not keep the target's skin).
 
 Limits: an object already present when the model starts is learned as face; static
 occluders are absorbed over time only if they never deviate; expressions that change the
@@ -50,6 +53,7 @@ FEATHER = 1.5  # px (canonical)
 # connected to an object already found on the stable skin (hair or an object crossing
 # them), never on their own (blinks, speech).
 FEATURE_THRESHOLD = 1.5
+EXPIRED_RATE = 0.3  # learning rate under flags older than max_frames
 
 
 def _lab(rgb: np.ndarray) -> np.ndarray:
@@ -75,7 +79,15 @@ def _regions(points_c: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 class TemporalOcclusion:
-    def __init__(self, threshold: float, warmup: int, rate: float, hysteresis: float = 0.7) -> None:
+    def __init__(
+        self,
+        threshold: float,
+        warmup: int,
+        rate: float,
+        hysteresis: float = 0.7,
+        max_frames: int = 45,
+    ) -> None:
+        self.max_frames = int(max_frames)
         self.on = float(threshold)
         self.off = float(threshold) * hysteresis
         self.warmup = int(warmup)
@@ -88,6 +100,7 @@ class TemporalOcclusion:
         self._var: np.ndarray | None = None
         self._seen = 0
         self._flags = np.zeros((SIZE, SIZE), bool)
+        self._age = np.zeros((SIZE, SIZE), np.int32)  # consecutive frames each pixel is flagged
         self._frozen = 0
 
     def update(
@@ -146,11 +159,16 @@ class TemporalOcclusion:
             self._mean, self._var, self._seen = lab.copy(), np.zeros_like(lab), 1
             return None, share
         self._flags = flags
+        self._age = np.where(flags, self._age + 1, 0)
         if learn and not self._frozen:
-            upd = ((skin | features) & ~flags)[..., None]
-            rate = 1.0 / (self._seen + 1) if warming else self.rate
-            self._mean = np.where(upd, self._mean + rate * diff, self._mean)
-            self._var = np.where(upd, (1 - rate) * self._var + rate * resid**2, self._var)
+            face = skin | features
+            base = 1.0 / (self._seen + 1) if warming else self.rate
+            # flagged too long: not a passing object (head turn, light) -> learn it quickly
+            expired = flags & (self._age > self.max_frames)
+            rate = np.where(face & ~flags, base, np.where(expired, EXPIRED_RATE, 0.0))
+            rate = rate.astype(np.float32)[..., None]
+            self._mean = self._mean + rate * diff
+            self._var = (1 - rate) * self._var + rate * resid**2
             self._seen += 1
         if not flags.any():
             return None, 0.0
