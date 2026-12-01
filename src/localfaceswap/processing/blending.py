@@ -91,7 +91,10 @@ class AlphaComposer:
         alpha = np.clip(alpha, 0.0, 1.0)
         alpha[alpha < MASK_EPSILON] = 0.0
         roi = target_image[y0:y1, x0:x1].astype(np.float32)
-        upscale = 1.0 / max(affine_scale_of(local), 1e-6)  # image px per crop px
+        # ``local`` maps crop -> image: its scale *is* the upscale (image px per crop px).
+        # (It was inverted before, so two-band blending always used sigma 1 and
+        # detail_transfer never ran.)
+        upscale = affine_scale_of(local)
         blended = self._blend(face, roi, alpha, upscale)
         result[y0:y1, x0:x1] = np.clip(blended + 0.5, 0, 255).astype(np.uint8)
         return result

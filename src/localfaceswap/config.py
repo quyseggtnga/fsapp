@@ -77,6 +77,7 @@ PROFILE_PRESETS: dict[str, dict[str, Any]] = {
         "hand_protection": True,
         "mouth_content": True,
         "face_shape_mode": "3d",
+        "skin_texture": 0.7,
     },
 }
 
@@ -135,6 +136,7 @@ YAML_MAPPING: dict[tuple[str, str], str] = {
     ("quality", "hand_protection"): "hand_protection",
     ("quality", "mouth_content"): "mouth_content",
     ("quality", "face_shape_mode"): "face_shape_mode",
+    ("quality", "skin_texture"): "skin_texture",
     ("quality", "enhancement"): "enhancement",
     ("quality", "enhancement_model"): "enhancement_model",
     ("quality", "enhancement_blend"): "enhancement_blend",
@@ -240,6 +242,9 @@ class SwapConfig(BaseModel):
     # target's head pose (jaw, cheeks, nose, forehead; expression regions fixed). Needs the
     # "hands" extra (LiteRT) and mediapipe_face_landmarker.
     face_shape_mode: Literal["2d", "3d"] = "2d"
+    # Large upscaled faces: replace the finest band of the swapped skin with the target's
+    # (pores/grain) on the target's skin only (face parser; eyes, brows, lips excluded).
+    skin_texture: float = Field(default=0.0, ge=0.0, le=1.0)
 
     max_image_pixels: int = Field(default=40_000_000, ge=1)
     max_file_bytes: int = Field(default=64 * 1024 * 1024, ge=1)

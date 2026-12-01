@@ -11,7 +11,9 @@ target (aligned-crop space):
   reach well beyond them (what sticks out of the mouth); a thin rim along the lips is the
   lip itself (thick lips the landmarks under-cover) and stays swapped.
 
-The inner mouth is only pasted back; what sticks out is also filled before the swap.
+The inner mouth is only pasted back (slivers below MIN_INNER_RATIO of the lips are left to
+the swap); when something sticks out, the whole mouth (lips included) is kept from the
+target and what sticks out is also filled before the swap.
 
 If that area is implausibly large compared with the lips (landmarks off, e.g. a profile),
 nothing is kept rather than keeping the target's lips.
@@ -31,6 +33,10 @@ LIPS_MARGIN = 0.06  # landmark lips grown by this x mouth width
 MIN_DEPTH = 0.16
 MIN_AREA = 0.015  # protruding blobs smaller than this x mouth width^2 are ignored
 MAX_AREA_RATIO = 2.0  # protrusion larger than this x the lips area -> landmarks off, skip
+# Inner mouth smaller than this x the lips area is a sliver (teeth barely showing): pasting
+# it into the swapped lips (another shape) misplaced it, so the swap renders it instead.
+# FFHQ development: slivers 0.008-0.063, the smallest helpful open mouth 0.11.
+MIN_INNER_RATIO = 0.08
 FEATHER = 0.02  # x mouth width
 
 
@@ -70,13 +76,21 @@ def mouth_keep_mask(
                 and float(depth[blob].max()) >= MIN_DEPTH * width
             ):
                 protruding |= blob
+    lips_area = max(float(lips.sum()), 1.0)
+    if float(inner.sum()) < MIN_INNER_RATIO * lips_area:
+        inner = np.zeros_like(inner)
     info = {
         "inner_mouth_px": float(inner.sum()),
         "protruding_px": float(protruding.sum()),
     }
-    if protruding.sum() > MAX_AREA_RATIO * max(float(lips.sum()), 1.0):
+    if protruding.sum() > MAX_AREA_RATIO * lips_area:
         return None, None, {**info, "skipped": 1.0}
     keep = inner | protruding
+    if protruding.any():
+        # something sticks out (tongue, food): keep the whole mouth from the target, the
+        # swapped lips (another shape) around a pasted tongue looked doubled
+        keep |= lips_grown
+        info["whole_mouth"] = 1.0
     if not keep.any():
         return None, None, info
     sigma = max(1.0, FEATHER * width)

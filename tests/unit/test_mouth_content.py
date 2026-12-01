@@ -42,7 +42,7 @@ def test_tongue_sticking_out_is_kept():
     assert keep is not None and info["protruding_px"] > 0
     assert fill is not None and fill[106, 68]  # filled before the swap
     assert keep[106, 68] > 0.9  # tongue below the lips (crop coordinates)
-    assert keep[90, 64] < 0.5  # the lips themselves are still swapped
+    assert keep[90, 64] > 0.9 and info["whole_mouth"] == 1.0  # the whole mouth is kept
     assert keep[20, 20] == 0.0
 
 
@@ -65,3 +65,10 @@ def test_a_thin_rim_along_the_lips_is_the_lip_not_a_protrusion():
     lab[rim] = 13  # thick lower lip beyond the landmark lips
     keep, fill, info = mouth_keep_mask(lab, _points(), SIZE)
     assert fill is None and info["protruding_px"] == 0.0
+
+
+def test_a_sliver_of_inner_mouth_is_left_to_the_swap():
+    lab = _labels()
+    lab[179:181, 120:136] = 11  # teeth barely showing (tiny vs the lips)
+    keep, fill, info = mouth_keep_mask(lab, _points(), SIZE)
+    assert keep is None and info["inner_mouth_px"] == 0.0

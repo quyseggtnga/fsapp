@@ -62,6 +62,7 @@ from localfaceswap.processing.quality import validate_output
 from localfaceswap.processing.restoration import FaceRestorer
 from localfaceswap.processing.shape3d import shape_transfer
 from localfaceswap.processing.skin import guard_mask, local_color_weights, outward_gate
+from localfaceswap.processing.texture import transfer_skin_texture
 from localfaceswap.types import DetectedFace
 
 logger = logging.getLogger(__name__)
@@ -90,6 +91,7 @@ def needs_parser(config: SwapConfig) -> bool:
         or config.source_cleanup != "off"
         or config.lip_color_match > 0
         or config.mouth_content
+        or config.skin_texture > 0
     )
 
 
@@ -157,6 +159,12 @@ class FaceHints:
 MESH_PRESENCE = 0.5
 MESH_YAW_START = 0.9
 MESH_YAW_END = 1.2
+# Skin texture transfer: only for faces upscaled more than this from the swap crop; the
+# replaced band reaches 0.35 crop px (in image px), at most 3 px (pores, not features).
+SKIN_TEXTURE_MIN_UPSCALE = 2.0
+SKIN_TEXTURE_SIGMA = 0.35
+SKIN_TEXTURE_MAX_SIGMA = 3.0
+SKIN_TEXTURE_CLASSES = (1, 10)  # parser skin, nose
 HAND_FACE_MARGIN = 0.1
 HAND_FEATHER = 0.004
 HAND_FILL_THRESHOLD = 0.1  # crop pixels counted as hand for the pre-swap fill
@@ -490,7 +498,10 @@ class SwapPipeline:
             )
         labels = None
         if self.parser is not None and (
-            cfg.occlusion_mask or cfg.edge_guard == "parsing" or cfg.mouth_content
+            cfg.occlusion_mask
+            or cfg.edge_guard == "parsing"
+            or cfg.mouth_content
+            or cfg.skin_texture > 0
         ):
             with timer.stage("face_parsing"):
                 labels = self.parser.labels(aligned.crop)
@@ -619,6 +630,16 @@ class SwapPipeline:
                 max(roi[3], enh_roi[3]),
             )
             mask_info["enhancement"] = cfg.enhancement_model
+        if cfg.skin_texture > 0 and labels is not None and upscale > SKIN_TEXTURE_MIN_UPSCALE:
+            with timer.stage("skin_texture"):
+                skin = class_map(labels, SKIN_TEXTURE_CLASSES, (crop_size, crop_size)) * mask
+                h, w = target_rgb.shape[:2]
+                skin_img = cv2.warpAffine(skin, aligned.inverse, (w, h), flags=cv2.INTER_LINEAR)
+                sigma = float(np.clip(SKIN_TEXTURE_SIGMA * upscale, 1.0, SKIN_TEXTURE_MAX_SIGMA))
+                result = transfer_skin_texture(
+                    result, target_rgb, skin_img, sigma, cfg.skin_texture
+                )
+            mask_info["skin_texture"] = {"strength": cfg.skin_texture, "sigma_px": round(sigma, 2)}
         if morph_roi is not None:
             roi = (
                 min(roi[0], morph_roi[0]),

@@ -290,6 +290,21 @@ check is now remembered next to each file (`<file>.verified`: size, mtime, diges
 later starts skip the hashing unless the file changed; `faceswap models verify` always
 re-hashes. Checksums are never skipped for a changed file.
 
+**Large close-up faces / skin texture**: InSwapper renders 128 px and GPEN at most 512 px,
+so a close-up face (upscaled ~11x on a 1200x900 selfie) came out as a smooth, plastic
+surface next to sharp target skin, hands and hair: skin sharpness (Laplacian variance) 4.9
+vs 116 in the original; pixel boost 512 barely helped (5.5, 6x slower). Two fixes:
+- A blending bug: the composer inverted the upscale factor, so two-band blending always used
+  a 1 px band and `detail_transfer` never ran. Fixed (50 development pairs: identity proxy
+  0.7705 -> 0.7718, seam sharpness vs target 0.80 -> 0.82, seam dE 2.78 -> 2.76).
+- `quality.skin_texture` (high: 0.7, otherwise 0): after restoration, the finest band of the
+  swapped skin (Gaussian band of 0.35 crop px, at most 3 image px) is replaced by the
+  target's on the target's *skin* only (parser skin/nose; eyes, brows, lips excluded: a
+  whole-face detail transfer showed the target's eyes), for faces upscaled > 2x. Development
+  set: skin sharpness relative to the target (median) 0.10 -> 0.50 (0.7) -> 0.91 (1.0),
+  identity proxy -0.005 (0.7) / -0.008 (1.0). Thin glasses frames of the target come back
+  faintly (the parser labels them skin).
+
 **3D face-shape transfer** (`quality.face_shape_mode: 3d`; on in `high`, `2d` in balanced;
 needs the `hands` extra and `mediapipe_face_landmarker`, Apache-2.0, ~3.8 MB): InSwapper only
 gets the source's identity embedding and keeps the *target's* face shape; the 2D morph moves
@@ -315,7 +330,10 @@ painted over with closed lips / invented teeth. Kept from the target:
   InSwapper redraw the lips; identity proxy -0.017 -> -0.008 on 50 development pairs);
 - lip/inner-mouth pixels outside them, connected to the lips and reaching >= 0.16 mouth
   widths beyond (a tongue out reached 0.22; the rim of thick lips 0.11 and stays swapped):
-  filled before the swap and pasted back.
+  filled before the swap and pasted back; the whole mouth (lips included) is then kept
+  from the target (swapped lips of another shape around a pasted tongue looked doubled);
+- inner-mouth slivers below 8 % of the lips area are left to the swap (pasted into lips of
+  another shape they were misplaced; FFHQ slivers 0.008-0.063, smallest useful open mouth 0.11).
 Development set (50 pairs, balanced): 30 pairs keep some inner mouth, identity proxy -0.008
 on average (worst -0.068 on two pairs where the swap without it closed an open mouth or
 invented teeth: the proxy favours InSwapper's own mouth); no protrusion triggered. A
