@@ -281,6 +281,20 @@ close-up (self-swap, the original is the reference): cut-edge band 6.28 -> 5.29.
 faces (upscaled >10x from the 128 px swap) are also soft: `quality.swap_resolution: auto`
 (256 px pixel boost) helps a little more at ~1.6x the time.
 
+**Mouth content** (`quality.mouth_content`, balanced/high: on; face parser): the landmarks
+only see the lips, so a tongue sticking out (lips nearly closed) or a slightly open mouth was
+painted over with closed lips / invented teeth. Kept from the target:
+- inner-mouth pixels (parser class 11: teeth, tongue) inside the landmark lips grown by 6 %
+  of the mouth width: pasted back after the swap (not filled before it: filling made
+  InSwapper redraw the lips; identity proxy -0.017 -> -0.008 on 50 development pairs);
+- lip/inner-mouth pixels outside them, connected to the lips and reaching >= 0.16 mouth
+  widths beyond (a tongue out reached 0.22; the rim of thick lips 0.11 and stays swapped):
+  filled before the swap and pasted back.
+Development set (50 pairs, balanced): 30 pairs keep some inner mouth, identity proxy -0.008
+on average (worst -0.068 on two pairs where the swap without it closed an open mouth or
+invented teeth: the proxy favours InSwapper's own mouth); no protrusion triggered. A
+consented tongue-out close-up (self-swap): tongue-area dE to the original 7.74 -> 3.80.
+
 **Hands over the face** (`quality.hand_protection`: on in `high`, off in balanced/fast; needs
 `pip install ".[hands]"` (LiteRT) and the `mediapipe_hand_landmarker` model, Apache-2.0):
 skin-coloured fingers on the face (a hand under the chin, a finger on the cheek, a hand

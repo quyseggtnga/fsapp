@@ -60,6 +60,7 @@ PROFILE_PRESETS: dict[str, dict[str, Any]] = {
         "source_cleanup": "analyze",
         "glasses_correction": GLASSES_CORRECTION_DEFAULT,
         "lip_color_match": LIP_COLOR_MATCH_DEFAULT,
+        "mouth_content": True,
     },
     "high": {
         "mask_mode": "landmark",
@@ -74,6 +75,7 @@ PROFILE_PRESETS: dict[str, dict[str, Any]] = {
         "lip_color_match": LIP_COLOR_MATCH_DEFAULT,
         "face_shape_morph": 0.75,
         "hand_protection": True,
+        "mouth_content": True,
     },
 }
 
@@ -130,6 +132,7 @@ YAML_MAPPING: dict[tuple[str, str], str] = {
     ("quality", "occlusion_mask"): "occlusion_mask",
     ("quality", "lip_color_match"): "lip_color_match",
     ("quality", "hand_protection"): "hand_protection",
+    ("quality", "mouth_content"): "mouth_content",
     ("quality", "enhancement"): "enhancement",
     ("quality", "enhancement_model"): "enhancement_model",
     ("quality", "enhancement_blend"): "enhancement_blend",
@@ -226,6 +229,9 @@ class SwapConfig(BaseModel):
     # pass every colour/parsing cue). Needs the "hands" extra and mediapipe_hand_landmarker.
     # high: on (development: 1/50 pairs had a hand on the face, the other 49 were unchanged).
     hand_protection: bool = False
+    # Keep mouth content the landmarks miss (face parser): a tongue sticking out, food or a
+    # straw, and the inner mouth (teeth/tongue) of a slightly open mouth. balanced/high: on.
+    mouth_content: bool = False
 
     max_image_pixels: int = Field(default=40_000_000, ge=1)
     max_file_bytes: int = Field(default=64 * 1024 * 1024, ge=1)

@@ -54,6 +54,7 @@ from localfaceswap.processing.face_shape import (
 from localfaceswap.processing.inpaint import membrane_fill
 from localfaceswap.processing.lip_color import match_lip_color
 from localfaceswap.processing.masks import generate_mask, landmark_mask
+from localfaceswap.processing.mouth import mouth_keep_mask
 from localfaceswap.processing.quality import validate_output
 from localfaceswap.processing.restoration import FaceRestorer
 from localfaceswap.processing.skin import guard_mask, local_color_weights, outward_gate
@@ -80,6 +81,7 @@ def needs_parser(config: SwapConfig) -> bool:
         or config.edge_guard == "parsing"
         or config.source_cleanup != "off"
         or config.lip_color_match > 0
+        or config.mouth_content
     )
 
 
@@ -146,15 +148,27 @@ HAND_FEATHER = 0.004
 HAND_FILL_THRESHOLD = 0.1  # crop pixels counted as hand for the pre-swap fill
 
 
-def _remove_hands(crop: np.ndarray, hand_alpha: np.ndarray, forward: np.ndarray) -> np.ndarray:
-    """Aligned crop with the hand pixels filled from the surrounding face (membrane fill)."""
-    size = crop.shape[1], crop.shape[0]
-    hole = cv2.warpAffine(hand_alpha, forward, size, flags=cv2.INTER_LINEAR) > HAND_FILL_THRESHOLD
+def _hole_in_crop(alpha: np.ndarray, forward: np.ndarray, shape: tuple[int, ...]) -> np.ndarray:
+    """Image-space keep mask -> boolean hole in the aligned crop."""
+    size = shape[1], shape[0]
+    return (
+        np.asarray(cv2.warpAffine(alpha, forward, size, flags=cv2.INTER_LINEAR))
+        > HAND_FILL_THRESHOLD
+    )
+
+
+def _fill_crop(crop: np.ndarray, hole: np.ndarray) -> np.ndarray:
+    """Aligned crop with ``hole`` filled from the surrounding face (membrane fill)."""
     if not hole.any() or hole.all():
         return crop
-    hole = cv2.dilate(hole.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
-    filled = membrane_fill(crop, hole)
+    grown = cv2.dilate(hole.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    filled = membrane_fill(crop, grown)
     return np.clip(filled + 0.5, 0, 255).astype(np.uint8)
+
+
+def _remove_hands(crop: np.ndarray, hand_alpha: np.ndarray, forward: np.ndarray) -> np.ndarray:
+    """Aligned crop with the hand pixels filled from the surrounding face (membrane fill)."""
+    return _fill_crop(crop, _hole_in_crop(hand_alpha, forward, crop.shape))
 
 
 def _mix(
@@ -201,8 +215,8 @@ class SwapPipeline:
             raise ConfigError("landmark mask / mouth mask require the 106-point landmark model")
         if needs_parser(config) and parser is None:
             raise ConfigError(
-                "occlusion_mask / edge_guard=parsing / source_cleanup / lip_color_match"
-                " require the face parser"
+                "occlusion_mask / edge_guard=parsing / source_cleanup / lip_color_match /"
+                " mouth_content require the face parser"
             )
         if config.glasses_correction > 0:
             if config.source_cleanup == "off":
@@ -434,13 +448,31 @@ class SwapPipeline:
             aligned = align_face(
                 target_rgb, face.landmarks, backend.alignment_template() * factor, crop_size
             )
+        labels = None
+        if self.parser is not None and (
+            cfg.occlusion_mask or cfg.edge_guard == "parsing" or cfg.mouth_content
+        ):
+            with timer.stage("face_parsing"):
+                labels = self.parser.labels(aligned.crop)
+        mouth_keep = mouth_fill = None
+        mouth_info: dict[str, float] = {}
+        if cfg.mouth_content and labels is not None and points is not None:
+            with timer.stage("mouth_content"):
+                mouth_keep, mouth_fill, mouth_info = mouth_keep_mask(
+                    labels, apply_affine(aligned.forward, points), crop_size
+                )
         with timer.stage("swap_inference"):
             passes = cfg.swap_passes
-            # hands over the face are filled in before the swap (InSwapper would render a
-            # blurred copy wider than the real hand); the real hand is pasted back at the end
+            # hands / mouth content are filled in before the swap (InSwapper would render a
+            # blurred copy or closed lips over them); the real pixels are pasted back at the end
             reference = aligned.crop
+            hole = np.zeros(aligned.crop.shape[:2], bool)
             if hand_alpha is not None:
-                reference = _remove_hands(aligned.crop, hand_alpha, aligned.forward)
+                hole |= _hole_in_crop(hand_alpha, aligned.forward, aligned.crop.shape)
+            if mouth_fill is not None:
+                hole |= mouth_fill
+            if hole.any():
+                reference = _fill_crop(aligned.crop, hole)
             swapped = reference
             for _ in range(passes):  # pass 2 re-swaps the swapped crop (stronger identity)
                 swapped = self.run_swap(identity.latent, swapped, factor)
@@ -464,10 +496,6 @@ class SwapPipeline:
                     crop_size,
                     cfg.feather_strength,
                 )
-            labels = None
-            if self.parser is not None and (cfg.occlusion_mask or cfg.edge_guard == "parsing"):
-                with timer.stage("face_parsing"):
-                    labels = self.parser.labels(aligned.crop)
             stats_base = mask  # colour statistics use the unguarded face mask
             if cfg.edge_guard != "off" and points is not None:
                 parsed = None
@@ -559,9 +587,17 @@ class SwapPipeline:
                 max(roi[3], morph_roi[3]),
             )
             mask_info["face_shape"] = shape_info
-        if hand_alpha is not None:
+        keep_alpha = hand_alpha
+        if mouth_keep is not None:
+            h, w = target_rgb.shape[:2]
+            mouth_img = cv2.warpAffine(mouth_keep, aligned.inverse, (w, h), flags=cv2.INTER_LINEAR)
+            keep_alpha = mouth_img if keep_alpha is None else np.maximum(keep_alpha, mouth_img)
+        if mouth_info:
+            mask_info["mouth_content"] = mouth_info
+        if keep_alpha is not None:
             with timer.stage("hand_protection"):
-                result = _keep_target(result, original_target, hand_alpha)
+                # hands skip the morph, so target_rgb is the original frame there
+                result = _keep_target(result, target_rgb, keep_alpha)
         if hand_info:
             mask_info["hands"] = hand_info
         if hints.strength < 1.0:
