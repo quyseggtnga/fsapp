@@ -137,6 +137,7 @@ YAML_MAPPING: dict[tuple[str, str], str] = {
     ("quality", "mouth_content"): "mouth_content",
     ("quality", "face_shape_mode"): "face_shape_mode",
     ("quality", "skin_texture"): "skin_texture",
+    ("quality", "eye_refine"): "eye_refine",
     ("quality", "enhancement"): "enhancement",
     ("quality", "enhancement_model"): "enhancement_model",
     ("quality", "enhancement_blend"): "enhancement_blend",
@@ -245,6 +246,9 @@ class SwapConfig(BaseModel):
     # Large upscaled faces: replace the finest band of the swapped skin with the target's
     # (pores/grain) on the target's skin only (face parser; eyes, brows, lips excluded).
     skin_texture: float = Field(default=0.0, ge=0.0, le=1.0)
+    # After the swap: move the result's 106-point eye contours this fraction towards the
+    # target's (a squinting/smiling source leaks into the eye opening and position).
+    eye_refine: float = Field(default=0.0, ge=0.0, le=1.0)
 
     max_image_pixels: int = Field(default=40_000_000, ge=1)
     max_file_bytes: int = Field(default=64 * 1024 * 1024, ge=1)

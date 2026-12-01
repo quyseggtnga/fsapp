@@ -50,6 +50,8 @@ quality:
                               # global: bounded mean/std (used for video)
   swap_resolution: 128        # 256/512 = pixel boost (4x/16x InSwapper cost)
   swap_passes: 1              # 2 = re-swap the swapped crop (stronger identity, ~2x swap time)
+  # eye_refine (0-1, default 0): eye contours of the swap move towards the target's (0.5 for
+  # squinting/smiling sources; 1.0 costs identity).
   # mouth_content (balanced/high: true): tongue out / food / straw and the inner mouth of a
   # slightly open mouth are kept from the target (face parser).
   # hand_protection (high: true, balanced/fast: false): hands/fingers over the face are kept

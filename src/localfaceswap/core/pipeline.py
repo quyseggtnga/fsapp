@@ -46,6 +46,7 @@ from localfaceswap.exceptions import ConfigError, InferenceError
 from localfaceswap.io.images import write_image_atomic
 from localfaceswap.processing.blending import AlphaComposer, warped_roi
 from localfaceswap.processing.colors import match_color_lab, match_color_local
+from localfaceswap.processing.eyes import fit_eye_contours
 from localfaceswap.processing.face_shape import (
     FaceShape,
     describe_shape,
@@ -630,6 +631,16 @@ class SwapPipeline:
                 max(roi[3], enh_roi[3]),
             )
             mask_info["enhancement"] = cfg.enhancement_model
+        if cfg.eye_refine > 0 and points is not None and self.landmarker is not None:
+            with timer.stage("eye_refine"):
+                result_points = self.landmarker.estimate(result, face)
+                result, eye_roi, eye_info = fit_eye_contours(
+                    result, result_points, points, cfg.eye_refine
+                )
+                if eye_roi is not None:
+                    roi = (min(roi[0], eye_roi[0]), min(roi[1], eye_roi[1]),
+                           max(roi[2], eye_roi[2]), max(roi[3], eye_roi[3]))  # fmt: skip
+            mask_info["eye_refine"] = eye_info
         if cfg.skin_texture > 0 and labels is not None and upscale > SKIN_TEXTURE_MIN_UPSCALE:
             with timer.stage("skin_texture"):
                 skin = class_map(labels, SKIN_TEXTURE_CLASSES, (crop_size, crop_size)) * mask

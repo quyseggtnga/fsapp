@@ -305,6 +305,20 @@ vs 116 in the original; pixel boost 512 barely helped (5.5, 6x slower). Two fixe
   identity proxy -0.005 (0.7) / -0.008 (1.0). Thin glasses frames of the target come back
   faintly (the parser labels them skin).
 
+**Eye fit** (`quality.eye_refine`, 0-1, default 0): the eye opening and position of the swap
+partly follow the source (FFHQ development: ~16 % of the source-target eye-aspect difference
+leaks; a squinting/smiling source gives narrower eyes). After the swap the 106-point eye
+contours of the result are re-estimated and moved this fraction towards the target's
+(local TPS warp, brows and a ring around each eye fixed, moves limited to 0.25 eye width).
+Development set (50 pairs, balanced): eye-aspect error 0.0272 -> 0.0224 (0.5) / 0.0192 (1.0),
+eye-position error 0.032 -> 0.023 / 0.017 inter-ocular distances, identity proxy -0.008 /
+-0.029 (eye shape is also identity). 0.5 is a good value for squinting sources. Tried and
+dropped: adding the target's fine eye detail (the restored eyes already carry more fine
+detail; it made them softer) and dehazing hazy source lenses before encoding (identity
+-0.007, eye contrast +0.3, fired on 11/25 clear real glasses). Hazy source lenses: keep
+`glasses_correction` on (a synthetic milky lens lowered output eye contrast by 9 % without
+it, 3 % with it); on Colab that needs the glasses basis uploaded in cell 4.
+
 **3D face-shape transfer** (`quality.face_shape_mode: 3d`; on in `high`, `2d` in balanced;
 needs the `hands` extra and `mediapipe_face_landmarker`, Apache-2.0, ~3.8 MB): InSwapper only
 gets the source's identity embedding and keeps the *target's* face shape; the 2D morph moves
