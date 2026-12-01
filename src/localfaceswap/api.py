@@ -24,6 +24,7 @@ import numpy as np
 
 from localfaceswap.analysis.detection import ScrfdDetector
 from localfaceswap.analysis.embedding import ArcFaceEncoder
+from localfaceswap.analysis.face_mesh import FaceMesh3D
 from localfaceswap.analysis.glasses_identity import GlassesIdentityCorrector
 from localfaceswap.analysis.hands import HandLandmarker
 from localfaceswap.analysis.landmarks import Landmark106Detector
@@ -35,6 +36,7 @@ from localfaceswap.core.pipeline import (
     SourceIdentity,
     StageTimer,
     SwapPipeline,
+    needs_face_mesh,
     needs_landmarks,
     needs_parser,
 )
@@ -58,6 +60,7 @@ LANDMARK_MODEL_ID = "landmark_2d106"
 PARSER_MODEL_ID = "bisenet_resnet_18"
 GLASSES_BASIS_MODEL_ID = "glasses_basis_w600k_r50"
 HAND_MODEL_ID = "mediapipe_hand_landmarker"
+FACE_MESH_MODEL_ID = "mediapipe_face_landmarker"
 
 ImageInput = str | os.PathLike[str] | np.ndarray
 
@@ -76,6 +79,8 @@ def required_model_ids(config: SwapConfig) -> list[str]:
         ids.append(GLASSES_BASIS_MODEL_ID)
     if config.hand_protection:
         ids.append(HAND_MODEL_ID)
+    if needs_face_mesh(config):
+        ids.append(FACE_MESH_MODEL_ID)
     return ids
 
 
@@ -118,7 +123,9 @@ class FaceSwapper:
         self._backend: FaceSwapBackend | None = None
         cfg = self.config
         spec = get_backend_spec(cfg.backend)
-        self.registry = ModelRegistry(cfg.manifest_path, cfg.cache_dir, cfg.license_usage)
+        self.registry = ModelRegistry(
+            cfg.manifest_path, cfg.cache_dir, cfg.license_usage, cfg.license_check
+        )
         providers = select_providers(cfg.device, strict=cfg.strict_provider)
 
         det_entry = self.registry.get(DETECTOR_MODEL_ID)
@@ -187,13 +194,18 @@ class FaceSwapper:
                 entry, path = self.registry.prepare(HAND_MODEL_ID)
                 entries.append(entry)
                 hands = HandLandmarker(str(path))
+            mesh = None
+            if needs_face_mesh(cfg):
+                entry, path = self.registry.prepare(FACE_MESH_MODEL_ID)
+                entries.append(entry)
+                mesh = FaceMesh3D(str(path))
         except Exception:
             self.close()
             raise
         self._providers_requested = providers
         self._entries = entries
         self._pipeline = SwapPipeline(
-            cfg, detector, encoder, backend, landmarker, parser, restorer, glasses, hands
+            cfg, detector, encoder, backend, landmarker, parser, restorer, glasses, hands, mesh
         )
         self.providers = backend.providers
         self.models = {m.model_id: _model_info(m) for m in entries}
@@ -478,7 +490,7 @@ def inspect_image(image: ImageInput, config: SwapConfig | None = None) -> dict[s
     from localfaceswap.core.selection import sort_faces
 
     cfg = config if config is not None else SwapConfig()
-    registry = ModelRegistry(cfg.manifest_path, cfg.cache_dir, cfg.license_usage)
+    registry = ModelRegistry(cfg.manifest_path, cfg.cache_dir, cfg.license_usage, cfg.license_check)
     providers = select_providers(cfg.device, strict=cfg.strict_provider)
     detector = build_detector(cfg, registry, providers)
     try:

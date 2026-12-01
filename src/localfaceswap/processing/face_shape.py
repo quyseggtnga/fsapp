@@ -148,24 +148,44 @@ def warp_contour(
 ) -> tuple[np.ndarray, tuple[int, int, int, int]]:
     """Return (reshaped image copy, modified region). Inner landmarks stay fixed."""
     pts = np.asarray(points106, dtype=np.float64)
-    moved = np.asarray(desired_contour, dtype=np.float64)
+    return warp_points(
+        image_rgb, pts[JAW_CONTOUR_106], desired_contour, pts[INNER_ANCHORS_106], pts
+    )
+
+
+def warp_points(
+    image_rgb: np.ndarray,
+    current: np.ndarray,
+    desired: np.ndarray,
+    fixed: np.ndarray,
+    extent: np.ndarray,
+) -> tuple[np.ndarray, tuple[int, int, int, int]]:
+    """Warp so ``current`` points land on ``desired`` while ``fixed`` points stay (TPS).
+
+    The field is windowed to zero at the border of the ``extent`` box grown by
+    REGION_MARGIN, so pixels outside that region are untouched. Returns (image copy,
+    modified region).
+    """
+    pts = np.asarray(extent, dtype=np.float64)
+    moved = np.asarray(desired, dtype=np.float64)
     height, width = image_rgb.shape[:2]
     lo, hi = pts.min(axis=0), pts.max(axis=0)
     grow = (hi - lo) * REGION_MARGIN
     x0, y0 = np.maximum(np.floor(lo - grow), 0).astype(int)
     x1, y1 = np.minimum(np.ceil(hi + grow), [width, height]).astype(int)
     out = image_rgb.copy()
-    if x1 - x0 < 8 or y1 - y0 < 8:
+    if x1 - x0 < 8 or y1 - y0 < 8 or len(moved) == 0:
         return out, (0, 0, 0, 0)
     origin = np.array([x0, y0], dtype=np.float64)
-    # backward mapping: at the destination (moved) contour sample the original contour
+    fixed = np.asarray(fixed, dtype=np.float64).reshape(-1, 2)
+    # backward mapping: at the destination (moved) points sample the original points
     ring = np.array(
         [[x, y] for x in np.linspace(x0, x1, 6) for y in (y0, y1)]
         + [[x, y] for y in np.linspace(y0, y1, 6)[1:-1] for x in (x0, x1)]
     )
-    ctrl = np.vstack([moved, pts[INNER_ANCHORS_106], ring]) - origin
+    ctrl = np.vstack([moved, fixed, ring]) - origin
     disp = np.vstack(
-        [pts[JAW_CONTOUR_106] - moved, np.zeros((len(INNER_ANCHORS_106) + len(ring), 2))]
+        [np.asarray(current, dtype=np.float64) - moved, np.zeros((len(fixed) + len(ring), 2))]
     )
     w, aff = _tps_fit(ctrl, disp)
     gw, gh = (x1 - x0) // GRID_STEP + 2, (y1 - y0) // GRID_STEP + 2

@@ -267,7 +267,9 @@ def doctor(
         try:
             from localfaceswap.core.registry import ModelRegistry
 
-            registry = ModelRegistry(cfg.manifest_path, cfg.cache_dir, cfg.license_usage)
+            registry = ModelRegistry(
+                cfg.manifest_path, cfg.cache_dir, cfg.license_usage, cfg.license_check
+            )
             record("manifest", "OK", str(registry.manifest_path))
             record(
                 "model cache",
@@ -340,7 +342,9 @@ def models_list(config: ConfigOpt = None) -> None:
 
     def action() -> None:
         cfg = _config(config)
-        registry = ModelRegistry(cfg.manifest_path, cfg.cache_dir, cfg.license_usage)
+        registry = ModelRegistry(
+            cfg.manifest_path, cfg.cache_dir, cfg.license_usage, cfg.license_check
+        )
         table = Table(
             "model_id", "role", "version", "present", "license", "commercial", "distribution"
         )
@@ -371,7 +375,9 @@ def models_verify(
 
     def action() -> int:
         cfg = _config(config)
-        registry = ModelRegistry(cfg.manifest_path, cfg.cache_dir, cfg.license_usage)
+        registry = ModelRegistry(
+            cfg.manifest_path, cfg.cache_dir, cfg.license_usage, cfg.license_check
+        )
         ids = [model] if model else [e.model_id for e in registry.entries()]
         code = 0
         table = Table("model_id", "present", "sha256", "license gate", "detail")
@@ -430,18 +436,21 @@ def models_download(
 
     def action() -> int:
         cfg = _config(config, profile=profile)
-        if accept_license != "research" or cfg.license_usage != "research":
+        if cfg.license_check and (accept_license != "research" or cfg.license_usage != "research"):
             raise LicenseValidationError(
                 "model weights are non-commercial research only (see docs/licenses/); "
                 "rerun with --accept-license research and models.license_usage: research"
             )
-        registry = ModelRegistry(cfg.manifest_path, cfg.cache_dir, cfg.license_usage)
+        registry = ModelRegistry(
+            cfg.manifest_path, cfg.cache_dir, cfg.license_usage, cfg.license_check
+        )
         if all_models:
             entries = registry.entries()
         else:
             entries = [registry.get(m) for m in (model or required_model_ids(cfg))]
         for entry in entries:
-            check_license(entry, cfg.license_usage)
+            if cfg.license_check:
+                check_license(entry, cfg.license_usage)
         console.print(f"cache: {registry.cache_dir}")
         results = download_models(
             entries,

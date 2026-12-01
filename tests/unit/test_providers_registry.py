@@ -107,3 +107,42 @@ def test_check_license_unverified_research_flag(fake_model_env):
     entry = reg.get("inswapper_128").model_copy(update={"research_allowed": False})
     with pytest.raises(LicenseValidationError):
         check_license(entry, "research")
+
+
+def test_license_check_off_loads_restricted_models_without_warning(fake_model_env, caplog):
+    import localfaceswap.core.registry as registry_mod
+
+    registry_mod._LICENSE_WARNED.discard("inswapper_128")
+    reg = ModelRegistry(
+        str(fake_model_env["manifest"]), str(fake_model_env["cache"]), "commercial", False
+    )
+    with caplog.at_level("WARNING"):
+        entry, path = reg.prepare("inswapper_128")  # RESTRICTED: the gate would refuse it
+    assert entry.license_status == "RESTRICTED" and path.is_file()
+    assert not [r for r in caplog.records if "license" in r.getMessage()]
+    assert reg.verify("inswapper_128").license_ok
+    # the default still enforces the gate
+    gated = ModelRegistry(
+        str(fake_model_env["manifest"]), str(fake_model_env["cache"]), "commercial"
+    )
+    with pytest.raises(LicenseValidationError):
+        gated.prepare("inswapper_128")
+
+
+def test_checksum_is_remembered_until_the_file_changes(tmp_path, monkeypatch):
+    import localfaceswap.runtime.cache as cache_mod
+
+    path = tmp_path / "m.onnx"
+    path.write_bytes(b"weights")
+    good = hashlib.sha256(b"weights").hexdigest()
+    calls = []
+    real = cache_mod.sha256_file
+    monkeypatch.setattr(cache_mod, "sha256_file", lambda p: calls.append(p) or real(p))
+    assert verify_checksum(path, good, model_id="m") == good
+    assert verify_checksum(path, good, model_id="m") == good
+    assert len(calls) == 1  # second start: no hashing
+    assert verify_checksum(path, good, model_id="m", remember=False) == good
+    assert len(calls) == 2  # `models verify` always hashes
+    path.write_bytes(b"tampered!")  # size changes -> hashed again, fails closed
+    with pytest.raises(ModelIntegrityError):
+        verify_checksum(path, good, model_id="m")

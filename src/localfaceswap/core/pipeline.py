@@ -21,6 +21,7 @@ import numpy as np
 from localfaceswap.analysis.alignment import affine_scale, align_face, apply_affine
 from localfaceswap.analysis.detection import ScrfdDetector
 from localfaceswap.analysis.embedding import ArcFaceEncoder
+from localfaceswap.analysis.face_mesh import FaceMesh3D
 from localfaceswap.analysis.glasses_identity import GlassesIdentityCorrector
 from localfaceswap.analysis.hands import HandLandmarker, hand_mask
 from localfaceswap.analysis.landmarks import (
@@ -50,6 +51,8 @@ from localfaceswap.processing.face_shape import (
     describe_shape,
     target_contour,
     warp_contour,
+    warp_points,
+    yaw_proxy,
 )
 from localfaceswap.processing.inpaint import membrane_fill
 from localfaceswap.processing.lip_color import match_lip_color
@@ -57,6 +60,7 @@ from localfaceswap.processing.masks import generate_mask, landmark_mask
 from localfaceswap.processing.mouth import mouth_keep_mask
 from localfaceswap.processing.quality import validate_output
 from localfaceswap.processing.restoration import FaceRestorer
+from localfaceswap.processing.shape3d import shape_transfer
 from localfaceswap.processing.skin import guard_mask, local_color_weights, outward_gate
 from localfaceswap.types import DetectedFace
 
@@ -73,6 +77,10 @@ def needs_landmarks(config: SwapConfig) -> bool:
         or config.enhancement
         or config.face_shape_morph > 0
     )
+
+
+def needs_face_mesh(config: SwapConfig) -> bool:
+    return config.face_shape_mode == "3d" and config.face_shape_morph > 0
 
 
 def needs_parser(config: SwapConfig) -> bool:
@@ -114,6 +122,7 @@ class SourceIdentity:
     warnings: list[str]
     shape: FaceShape | None = field(default=None, repr=False)
     cleanup: dict[str, Any] | None = None
+    mesh: np.ndarray | None = field(default=None, repr=False)  # 478 x 3 (face_shape_mode 3d)
 
 
 @dataclass
@@ -143,6 +152,11 @@ class FaceHints:
 
 # Hands kept from the target only when they come within this share of the face size of
 # the face box; edge feather sigma as a share of the face size.
+# 3D shape transfer: mesh presence needed, and yaw-proxy fade (the mesh holds further than
+# the 2D contour morph, which fades out at 0.6).
+MESH_PRESENCE = 0.5
+MESH_YAW_START = 0.9
+MESH_YAW_END = 1.2
 HAND_FACE_MARGIN = 0.1
 HAND_FEATHER = 0.004
 HAND_FILL_THRESHOLD = 0.1  # crop pixels counted as hand for the pre-swap fill
@@ -182,6 +196,11 @@ def _mix(
     return out
 
 
+def _box4(bbox: Any) -> tuple[float, float, float, float]:
+    x0, y0, x1, y1 = (float(v) for v in bbox)
+    return x0, y0, x1, y1
+
+
 def _keep_target(result: np.ndarray, target: np.ndarray, alpha: np.ndarray) -> np.ndarray:
     """Paste ``target`` back where ``alpha`` > 0 (bounding box only)."""
     ys, xs = np.nonzero(alpha > 1e-3)
@@ -210,6 +229,7 @@ class SwapPipeline:
         restorer: FaceRestorer | None = None,
         glasses: GlassesIdentityCorrector | None = None,
         hands: HandLandmarker | None = None,
+        mesh: FaceMesh3D | None = None,
     ) -> None:
         if needs_landmarks(config) and landmarker is None:
             raise ConfigError("landmark mask / mouth mask require the 106-point landmark model")
@@ -226,6 +246,9 @@ class SwapPipeline:
         if config.hand_protection and hands is None:
             raise ConfigError("hand_protection requires the mediapipe_hand_landmarker model")
         self.hands = hands
+        if needs_face_mesh(config) and mesh is None:
+            raise ConfigError("face_shape_mode 3d requires the mediapipe_face_landmarker model")
+        self.mesh = mesh
         self.config = config
         self.glasses = glasses
         self.detector = detector
@@ -353,6 +376,14 @@ class SwapPipeline:
             shape = describe_shape(points, face.landmarks)
             if prep is not None:
                 shape = replace(shape, reliability=prep.contour_reliability)
+        source_mesh = None
+        if self.mesh is not None and cfg.face_shape_morph > 0:
+            with timer.stage("face_mesh"):
+                mesh_pts, presence = self.mesh.estimate(
+                    source_rgb, face.landmarks, _box4(face.bbox)
+                )
+            if presence >= MESH_PRESENCE and (prep is None or prep.contour_reliability >= 0.5):
+                source_mesh = mesh_pts
         return SourceIdentity(
             latent=latent,
             embedding=embedding,
@@ -362,6 +393,7 @@ class SwapPipeline:
             num_faces=len(faces),
             warnings=warnings,
             shape=shape,
+            mesh=source_mesh,
             cleanup=None
             if prep is None
             else {
@@ -428,7 +460,15 @@ class SwapPipeline:
         if hand_alpha is not None and reshape:
             reshape = False  # the jaw morph would drag fingers lying on the face
             hand_info["morph_skipped"] = True
-        if reshape and identity.shape is not None and points is not None:
+        if reshape and cfg.face_shape_mode == "3d" and points is not None:
+            if identity.mesh is not None and self.mesh is not None:
+                with timer.stage("face_shape_morph"):
+                    target_rgb, morph_roi, shape_info, points = self._morph_3d(
+                        target_rgb, face, points, identity.mesh, timer
+                    )
+            else:
+                shape_info = {"strength": 0.0, "reason": "no source mesh"}
+        elif reshape and identity.shape is not None and points is not None:
             with timer.stage("face_shape_morph"):
                 desired, shape_info = target_contour(
                     points,
@@ -616,6 +656,38 @@ class SwapPipeline:
             + self._confidence_flags(face, "target"),
         }
         return TargetSwap(image=result, metadata=metadata)
+
+    def _morph_3d(
+        self,
+        target_rgb: np.ndarray,
+        face: DetectedFace,
+        points: np.ndarray,
+        source_mesh: np.ndarray,
+        timer: StageTimer,
+    ) -> tuple[np.ndarray, tuple[int, int, int, int] | None, dict[str, Any], np.ndarray]:
+        """3D face-shape transfer (source mesh shape in the target pose) before the swap."""
+        assert self.mesh is not None
+        cfg = self.config
+        target_mesh, presence = self.mesh.estimate(target_rgb, face.landmarks, _box4(face.bbox))
+        yaw = abs(yaw_proxy(points))
+        fade = float(np.clip((MESH_YAW_END - yaw) / (MESH_YAW_END - MESH_YAW_START), 0.0, 1.0))
+        strength = cfg.face_shape_morph * fade
+        info: dict[str, Any] = {"mode": "3d", "presence": round(presence, 3), "strength": 0.0}
+        if presence < MESH_PRESENCE or strength <= 0:
+            return target_rgb, None, info, points
+        current, desired, fixed, info3d = shape_transfer(
+            source_mesh, target_mesh, strength, cfg.face_shape_max_shift
+        )
+        gate = self._morph_gate(target_rgb, face, points, timer)
+        if gate is not None and len(current):  # never push skin over hair/background
+            desired = current + (desired - current) * gate(current, desired)[:, None]
+        info.update(info3d, strength=round(strength, 3))
+        shift = np.linalg.norm(desired - current, axis=1).max(initial=0.0)
+        if shift < 0.5:
+            return target_rgb, None, info, points
+        warped, roi = warp_points(target_rgb, current, desired, fixed, target_mesh[:, :2])
+        assert self.landmarker is not None
+        return warped, roi, info, self.landmarker.estimate(warped, face)
 
     def _hands(
         self, target_rgb: np.ndarray, face: DetectedFace, timer: StageTimer

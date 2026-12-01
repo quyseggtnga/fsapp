@@ -65,6 +65,7 @@ models:
   manifest: models/manifest.yaml
   cache_dir: .cache/models
   license_usage: research
+  # license_check: false     # personal, non-commercial use: no license gate/warnings (checksums still verified)
 
 logging:
   level: INFO

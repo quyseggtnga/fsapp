@@ -76,6 +76,7 @@ PROFILE_PRESETS: dict[str, dict[str, Any]] = {
         "face_shape_morph": 0.75,
         "hand_protection": True,
         "mouth_content": True,
+        "face_shape_mode": "3d",
     },
 }
 
@@ -133,6 +134,7 @@ YAML_MAPPING: dict[tuple[str, str], str] = {
     ("quality", "lip_color_match"): "lip_color_match",
     ("quality", "hand_protection"): "hand_protection",
     ("quality", "mouth_content"): "mouth_content",
+    ("quality", "face_shape_mode"): "face_shape_mode",
     ("quality", "enhancement"): "enhancement",
     ("quality", "enhancement_model"): "enhancement_model",
     ("quality", "enhancement_blend"): "enhancement_blend",
@@ -140,6 +142,7 @@ YAML_MAPPING: dict[tuple[str, str], str] = {
     ("models", "manifest"): "manifest_path",
     ("models", "cache_dir"): "cache_dir",
     ("models", "license_usage"): "license_usage",
+    ("models", "license_check"): "license_check",
     ("logging", "level"): "log_level",
     ("logging", "log_personal_data"): "log_personal_data",
 }
@@ -232,6 +235,11 @@ class SwapConfig(BaseModel):
     # Keep mouth content the landmarks miss (face parser): a tongue sticking out, food or a
     # straw, and the inner mouth (teeth/tongue) of a slightly open mouth. balanced/high: on.
     mouth_content: bool = False
+    # Face-shape morph geometry: "2d" moves the jaw contour in a canonical 2D frame (fades
+    # out with yaw); "3d" transfers the source shape with MediaPipe 478-point meshes in the
+    # target's head pose (jaw, cheeks, nose, forehead; expression regions fixed). Needs the
+    # "hands" extra (LiteRT) and mediapipe_face_landmarker.
+    face_shape_mode: Literal["2d", "3d"] = "2d"
 
     max_image_pixels: int = Field(default=40_000_000, ge=1)
     max_file_bytes: int = Field(default=64 * 1024 * 1024, ge=1)
@@ -242,6 +250,10 @@ class SwapConfig(BaseModel):
     manifest_path: str | None = None
     cache_dir: str = ".cache/models"
     license_usage: Literal["research", "commercial"] = "research"
+    # License gate + license warnings + the --accept-license requirement of
+    # `models download`. false = personal, non-commercial use on your own machine: models
+    # load without the gate and without warnings (checksums are still verified).
+    license_check: bool = True
 
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     log_personal_data: bool = False

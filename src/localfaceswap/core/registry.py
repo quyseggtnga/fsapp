@@ -36,6 +36,7 @@ ModelRole = Literal[
     "segmentation",
     "identity_correction",
     "hand_landmarks",
+    "face_mesh",
 ]
 
 DEFAULT_MANIFEST_RELATIVE = Path("models") / "manifest.yaml"
@@ -139,11 +140,18 @@ def check_license(entry: ModelEntry, usage: str) -> None:
 class ModelRegistry:
     """Resolves and validates model assets declared in the manifest."""
 
-    def __init__(self, manifest_path: str | None, cache_dir: str, license_usage: str) -> None:
+    def __init__(
+        self,
+        manifest_path: str | None,
+        cache_dir: str,
+        license_usage: str,
+        license_check: bool = True,
+    ) -> None:
         self.manifest_path = resolve_manifest_path(manifest_path)
         self.manifest = load_manifest(self.manifest_path)
         self.cache_dir = resolve_cache_dir(cache_dir)
         self.license_usage = license_usage
+        self.license_check = license_check
         self._entries = {m.model_id: m for m in self.manifest.models}
         self._verified: dict[str, str] = {}
 
@@ -162,6 +170,14 @@ class ModelRegistry:
     def prepare(self, model_id: str) -> tuple[ModelEntry, Path]:
         """License gate + checksum verification; returns the verified file path."""
         entry = self.get(model_id)
+        if self.license_check:
+            self._license_gate(entry)
+        path = self.file_for(entry)
+        if model_id not in self._verified:
+            self._verified[model_id] = verify_checksum(path, entry.sha256, model_id=model_id)
+        return entry, path
+
+    def _license_gate(self, entry: ModelEntry) -> None:
         check_license(entry, self.license_usage)
         if entry.license_status != "VERIFIED_COMMERCIAL" and entry.model_id not in _LICENSE_WARNED:
             _LICENSE_WARNED.add(entry.model_id)
@@ -171,10 +187,6 @@ class ModelRegistry:
                 entry.license_status,
                 entry.weights_license,
             )
-        path = self.file_for(entry)
-        if model_id not in self._verified:
-            self._verified[model_id] = verify_checksum(path, entry.sha256, model_id=model_id)
-        return entry, path
 
     def verify(self, model_id: str) -> VerifyReport:
         entry = self.get(model_id)
@@ -184,13 +196,14 @@ class ModelRegistry:
         license_ok = True
         messages: list[str] = []
         try:
-            check_license(entry, self.license_usage)
+            if self.license_check:
+                check_license(entry, self.license_usage)
         except LicenseValidationError as exc:
             license_ok = False
             messages.append(str(exc))
         if present:
             try:
-                verify_checksum(path, entry.sha256, model_id=model_id)
+                verify_checksum(path, entry.sha256, model_id=model_id, remember=False)
                 checksum_ok = True
             except ModelIntegrityError as exc:
                 messages.append(str(exc))

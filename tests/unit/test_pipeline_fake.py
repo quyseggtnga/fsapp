@@ -469,3 +469,17 @@ def test_remove_hands_fills_only_the_hand_region():
     assert outside.any() and np.array_equal(filled[outside], aligned.crop[outside])
     no_hand = _remove_hands(aligned.crop, np.zeros_like(alpha), aligned.forward)
     assert no_hand is aligned.crop
+
+
+def test_3d_face_shape_needs_the_face_mesh_and_high_uses_it():
+    from localfaceswap.config import load_config
+
+    with pytest.raises(ConfigError):
+        make_pipeline(
+            [face_at(300, 200, 0.9)],
+            FakeLandmarker(fake_106(300, 205, 70, 0)),
+            face_shape_mode="3d",
+            face_shape_morph=0.75,
+        )
+    assert load_config(env={}, profile="high").face_shape_mode == "3d"
+    assert load_config(env={}, profile="balanced").face_shape_mode == "2d"

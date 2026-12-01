@@ -211,3 +211,21 @@ models:
     commercial_allowed: true
     distribution_allowed: true
     evidence: docs/licenses/mediapipe_hand_landmarker.md
+
+  - model_id: mediapipe_face_landmarker
+    role: face_mesh
+    version: mediapipe-face_landmarker-float16-1 (GCS generation 1683136941916318)
+    source: https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+    sha256: 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff
+    file_path: mediapipe/face_landmarker.task
+    format: tflite_task
+    input_contract:
+      bundle: "zip: face_detector.tflite, face_landmarks_detector.tflite, face_blendshapes.tflite, geometry metadata"
+      mesh: "face_landmarks_detector input_12 float32 [1,256,256,3] RGB in [0,1] (rotated face ROI, 1.5x box); outputs [1,1,1,1434] 478 x (x,y,z) px, [1,1,1,1] presence logit, [1,1] tongue"
+    providers: [LiteRT-CPU]
+    weights_license: "Apache-2.0 (Google model cards 'MediaPipe Face Mesh V2', 'BlazeFace (Short Range)', 'Blendshape V2': 'LICENSED UNDER Apache License, Version 2.0')"
+    license_status: VERIFIED_COMMERCIAL
+    research_allowed: true
+    commercial_allowed: true
+    distribution_allowed: true
+    evidence: docs/licenses/mediapipe_face_landmarker.md

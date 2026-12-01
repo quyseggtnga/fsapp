@@ -281,6 +281,32 @@ close-up (self-swap, the original is the reference): cut-edge band 6.28 -> 5.29.
 faces (upscaled >10x from the 128 px swap) are also soft: `quality.swap_resolution: auto`
 (256 px pixel boost) helps a little more at ~1.6x the time.
 
+**Personal use / startup time**: `models.license_check: false` turns off the license gate,
+the per-model license warnings and the `--accept-license` requirement of `models download`
+(for personal, non-commercial use on your own machine; the default stays `true`). It saves
+no measurable time (the gate takes ~0.02 ms); what took time at every start was SHA-256
+hashing of ~1 GB of weights (3.15 s of a 6.15 s `high` engine start, CPU). A successful
+check is now remembered next to each file (`<file>.verified`: size, mtime, digest) and
+later starts skip the hashing unless the file changed; `faceswap models verify` always
+re-hashes. Checksums are never skipped for a changed file.
+
+**3D face-shape transfer** (`quality.face_shape_mode: 3d`; on in `high`, `2d` in balanced;
+needs the `hands` extra and `mediapipe_face_landmarker`, Apache-2.0, ~3.8 MB): InSwapper only
+gets the source's identity embedding and keeps the *target's* face shape; the 2D morph moves
+just the jaw contour in a canonical 2D frame and fades out with yaw. The 3D mode runs the
+MediaPipe Face Mesh V2 (478 points with depth, from the pipeline's own detection ROI) on
+source and target, aligns the source mesh to the target with a 3D similarity on the
+non-expression vertices (i.e. rotates it into the target head pose), and warps the visible
+target face (TPS) by the shape difference before the swap: jaw, cheeks, nose and forehead
+follow the source; eyes, brows, lips and irises stay fixed (expression); vertices hidden
+behind closer ones do not move; outward moves over hair/background are gated as in 2D;
+same `face_shape_morph` strength and `face_shape_max_shift` limit; fades out at yaw proxy
+0.9-1.2. It does not invent hidden parts. Development set (46 pairs with a valid mesh,
+balanced): mesh shape distance to the source 0.0795 (off) / 0.0785 (2d) / 0.0727 (3d),
+jaw-contour distance 8.62 / 8.37 / 8.04, identity proxy 0.778 / 0.776 / 0.780; turned faces
+(25): 0.087 / 0.087 / 0.080; +0.25 s per face over 2d (CPU). The mesh metric uses the same
+mesh model (biased); the jaw metric is the 2D morph's own.
+
 **Mouth content** (`quality.mouth_content`, balanced/high: on; face parser): the landmarks
 only see the lips, so a tongue sticking out (lips nearly closed) or a slightly open mouth was
 painted over with closed lips / invented teeth. Kept from the target:
