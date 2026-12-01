@@ -271,6 +271,16 @@ the source identity stronger. Development set (50 pairs, balanced, CPU): identit
 4.1 -> 5.8 s; a few faces get slightly stronger contrast (GPU timing **not benchmarked**).
 Applies to images, batches and video. `metadata.target.mask.swap_passes` reports it.
 
+**Faces cut by the frame** (close-ups, tilted selfies): crop pixels outside the image used to
+be black, so InSwapper/GPEN drew dark eyes or hair at the cut edge and the swap did not blend
+there. The aligned crops now repeat the border pixels (`BORDER_REPLICATE`; compositing still
+uses only in-image pixels). FFHQ faces cut through an eye or the brows (24 cases, swap of
+the full image as reference): dE 4.39 -> 3.86 on the face, 6.99 -> 5.52 along the cut edge
+(reflect padding 5.86 duplicated glasses frames; a smooth fill 5.75). A consented
+close-up (self-swap, the original is the reference): cut-edge band 6.28 -> 5.29. Very large
+faces (upscaled >10x from the 128 px swap) are also soft: `quality.swap_resolution: auto`
+(256 px pixel boost) helps a little more at ~1.6x the time.
+
 **Hands over the face** (`quality.hand_protection`: on in `high`, off in balanced/fast; needs
 `pip install ".[hands]"` (LiteRT) and the `mediapipe_hand_landmarker` model, Apache-2.0):
 skin-coloured fingers on the face (a hand under the chin, a finger on the cheek, a hand

@@ -102,3 +102,16 @@ def test_antialiased_alignment_matches_plain_warp_on_smooth_images(rgb_image):
     aligned = align_face(big, landmarks, template, 128)
     plain = cv2.warpAffine(big, aligned.forward, (128, 128), flags=cv2.INTER_LINEAR)
     assert np.abs(aligned.crop.astype(int) - plain.astype(int)).mean() < 3.0
+
+
+def test_crop_outside_the_image_repeats_the_border_not_black():
+    """A face cut by the frame: the out-of-image crop part repeats the border pixels
+    (black padding made the swap/restoration models draw dark eyes at the cut edge)."""
+    from localfaceswap.analysis.alignment import align_face, arcface_template
+
+    img = np.full((200, 200, 3), (200, 150, 120), np.uint8)
+    lm = (arcface_template(112) - 56.0) * 1.2 + np.array([20.0, 100.0])  # face cut at x=0
+    al = align_face(img, lm.astype(np.float32), arcface_template(128), 128)
+    outside = al.valid_mask < 0.5
+    assert outside.any() and (al.valid_mask > 0.5).any()
+    assert np.all(np.abs(al.crop[outside].astype(int) - (200, 150, 120)).max(axis=1) <= 1)

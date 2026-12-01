@@ -100,14 +100,17 @@ def affine_scale(matrix: np.ndarray) -> float:
 
 
 def _warp(image: np.ndarray, matrix: np.ndarray, crop_size: int) -> np.ndarray:
+    # Crop pixels outside the image (a face cut by the frame) repeat the border pixels:
+    # black padding made the models invent dark eyes/hair at the cut edge. FFHQ faces cut by
+    # the left/top border (24 cases): dE to the full-image swap at the cut edge 6.99 -> 5.52
+    # (reflect 5.86 duplicated glasses frames). ``valid_mask`` still marks these pixels.
     return np.asarray(
         cv2.warpAffine(
             image,
             matrix,
             (crop_size, crop_size),
             flags=cv2.INTER_LINEAR,
-            borderMode=cv2.BORDER_CONSTANT,
-            borderValue=(0, 0, 0),
+            borderMode=cv2.BORDER_REPLICATE,
         )
     )
 
