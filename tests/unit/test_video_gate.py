@@ -157,3 +157,22 @@ def test_prepare_frame_fills_the_diagnostics_record():
     assert records[1]["gate_reason"] == "pose" and records[1]["yaw"] == pytest.approx(1.3, abs=1e-3)
     assert {"confidence", "coast_age", "mouth_ratio", "scene_cut"} <= set(records[0])
     assert not any(isinstance(v, (list, np.ndarray)) for r in records for v in r.values())
+
+
+def test_a_track_whose_landmarks_disagree_stays_unswapped_between_detections():
+    """A "face" found on hair / a hand: bad agreement on the detection frame must also gate
+    the tracked frames until the next detection (they used to fade back in)."""
+
+    def upd(event, err):
+        u = _update(event=event)
+        u.track_landmark_error = err
+        if event != "tracked":
+            u.landmark_error = err
+        return u
+
+    bad = [upd("acquired", 0.6)] + [upd("tracked", 0.6)] * 4 + [upd("redetected", 0.6)]
+    strengths, stats = _run(bad + [upd("tracked", 0.6)] * 4)
+    assert strengths == [None] * 10 and stats["limited_by_landmarks"] == 10
+    good = [upd("acquired", 0.05)] + [upd("tracked", 0.05)] * 4
+    strengths, _ = _run(good)
+    assert strengths == [1.0] * 5

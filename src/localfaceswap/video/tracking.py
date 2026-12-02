@@ -51,6 +51,9 @@ class TrackUpdate:
     coast_age: int = 0  # frames since the detector lost the tracked face (0: not coasting)
     # detection frames: 106-point landmarks vs the detector's 5 points (inter-ocular units)
     landmark_error: float | None = None
+    # the same agreement from the track's latest detection, carried through the tracked /
+    # coasted frames until the next one (a track on hair or a hand stays suspect in between)
+    track_landmark_error: float | None = None
 
 
 def five_points(points106: np.ndarray) -> np.ndarray:
@@ -95,6 +98,7 @@ class TargetTracker:
         self._points: np.ndarray | None = None
         self._box_model = (0.0, 0.0, 1.0)  # detector box relative to the landmark box
         self._confidence = 0.0
+        self._agreement: float | None = None  # landmark agreement at the latest detection
         self._last_detection = -(10**9)
         self._rejected: list[tuple[int, int, int, int]] = []
         self._rejected_at = -(10**9)
@@ -154,7 +158,8 @@ class TargetTracker:
         if jump > self._video_cfg.max_landmark_jump or not landmarks_valid(face):
             return None  # fall back to detection on this frame
         self._points = points
-        return TrackUpdate(face, points, detected=False, reacquired=False, event="tracked")
+        return TrackUpdate(face, points, detected=False, reacquired=False, event="tracked",
+                           track_landmark_error=self._agreement)  # fmt: skip
 
     def _coast(self, rgb: np.ndarray, index: int) -> TrackUpdate | None:
         """The detector missed the tracked face (typically occluded): keep following its
@@ -167,7 +172,8 @@ class TargetTracker:
         if tracked is None:
             return None
         return TrackUpdate(tracked.face, tracked.points, detected=True, reacquired=False,
-                           event="coasted", coast_age=index - self._coast_since + 1)  # fmt: skip
+                           event="coasted", coast_age=index - self._coast_since + 1,
+                           track_landmark_error=tracked.track_landmark_error)  # fmt: skip
 
     @staticmethod
     def _unambiguous(
@@ -293,6 +299,7 @@ class TargetTracker:
         psize = max(psize, 1e-6)
         self._box_model = ((dcx - pcx) / psize, (dcy - pcy) / psize, dsize / psize)
         self._confidence = chosen.confidence
+        self._agreement = agreement
         self._points = points
         self.active = True
         self._coast_since = None
@@ -305,4 +312,5 @@ class TargetTracker:
             event=event,
             identity_similarity=similarity,
             landmark_error=agreement,
+            track_landmark_error=agreement,
         )

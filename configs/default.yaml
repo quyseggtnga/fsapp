@@ -27,7 +27,7 @@ quality:
   # fast:     ellipse mask, no color matching, no restoration
   # balanced: landmark mask + inner mouth + color + two-band blend + GPEN-256 restoration
   # high:     balanced + BiSeNet occlusion + GPEN-512 (slower, more identity drift)
-  profile: balanced
+  profile: high
   # mask_mode / color_matching / mouth_mask / occlusion_mask / enhancement /
   # enhancement_model / face_shape_morph come from the profile; setting them here
   # overrides the profile. face_shape_morph (balanced/high: 0.75) moves the target jaw
@@ -37,11 +37,11 @@ quality:
   # replaces skin; hair, fringes, hats and background stay from the target.
   #   color   = per-face skin colour model (free)
   #   parsing = colour + BiSeNet skin/neck classes (also catches blond hair, ~+0.4 s)
-  # source_cleanup (balanced/high: analyze, fast: off): source glasses/hair/objects.
+  source_cleanup: fill #(balanced/high: analyze, fast: off): source glasses/hair/objects.
   #   analyze = report + warnings (sunglasses, hair over eyes/face), no pixel change
   #   fill    = also fill frames/hair/objects (membrane fill, tight frame mask) before
   #             encoding; ~+0.06 s, identity ~= analyze (-0.005 cos measured), opt-in
-  # glasses_correction (balanced/high: 1.5, fast: 0): source wearing glasses -> remove the
+  glasses_correction: 2.0 #source wearing glasses -> remove the
   # "glasses" part of the source identity embedding (no ghost frames, no pixel changes).
   # Range 0-3; above ~2 it over-corrects. Needs models: glasses_basis_w600k_r50.
   mouth_open_threshold: 0.08
@@ -52,22 +52,25 @@ quality:
   swap_passes: 1              # 2 = re-swap the swapped crop (stronger identity, ~2x swap time)
   # eye_refine (0-1, default 0): eye contours of the swap move towards the target's (0.5 for
   # squinting/smiling sources; 1.0 costs identity).
+  mouth_refine: 0.5           # (0-1, default 0) swapped mouth opening fitted to the target's, then the
+  # target's teeth are kept even in a thin gap (needs mouth_content). 36 smile/talk frames:
+  # teeth-edge dE 2.50 -> 2.17, identity -0.002 (1.0: same teeth, identity -0.007).
   # mouth_content (balanced/high: true): tongue out / food / straw and the inner mouth of a
   # slightly open mouth are kept from the target (face parser).
-  # hand_protection (high: true, balanced/fast: false): hands/fingers over the face are kept
+  hand_protection: true #(high: true, balanced/fast: false): hands/fingers over the face are kept
   # from the target (MediaPipe hand landmarks; needs the 'hands' extra + model download).
   # lip_color_match (balanced/high: 1.0, fast: 0): swapped lips take the target's lip
   # colour (lipstick kept; bounded shift, skipped when the parser cannot find both lips).
   blend_mode: two_band
-  detail_transfer: 0.0
-  enhancement_blend: 0.8      # restored vs unrestored face mix
+  detail_transfer: 0.5
+  enhancement_blend: 0.7      # restored vs unrestored face mix
   enhancement_min_upscale: 1.5  # restore only faces upscaled > 1.5x from the swap crop
 
 models:
   manifest: models/manifest.yaml
   cache_dir: .cache/models
   license_usage: research
-  # license_check: false     # personal, non-commercial use: no license gate/warnings (checksums still verified)
+  license_check: false        # personal, non-commercial use: no license gate/warnings (checksums still verified)
 
 logging:
   level: INFO
@@ -80,9 +83,12 @@ video:
   coast_frames: 10          # detector misses the tracked face (hand over it): follow landmarks up to N frames
   reacquire_frames: 15      # lost <= N frames ago: retake the only face at the same place without ArcFace
   scene_cut_threshold: 0.6  # HSV histogram correlation below this = scene cut
-  smoothing: true           # One Euro filter on landmarks (reset at cuts)
-  smoothing_min_cutoff: 1.5
-  smoothing_beta: 50.0      # higher = less lag behind a moving head (5 lagged visibly)
+  smoothing: true           # landmark smoothing (reset at cuts / track re-acquisition)
+  smoothing_window: 0.1     # centred zero-lag window half-width (s); frames are delayed by it.
+                            # Stops the swapped face drifting/jumping on a still head. 0 = One Euro below
+  smoothing_shape_window: 0.034  # lips/eyes (expression): light smoothing only
+  smoothing_min_cutoff: 1.5 # One Euro (smoothing_window 0)
+  smoothing_beta: 50.0      # One Euro: higher = less lag behind a moving head
   color_smoothing: 0.8      # EMA weight of past color-correction parameters
   mouth_close_ratio: 0.75   # mouth mask hysteresis (off threshold = on * ratio)
   queue_size: 4             # bounded decode/encode queues (frames)

@@ -58,7 +58,7 @@ from localfaceswap.processing.face_shape import (
 from localfaceswap.processing.inpaint import membrane_fill
 from localfaceswap.processing.lip_color import match_lip_color
 from localfaceswap.processing.masks import generate_mask, landmark_mask
-from localfaceswap.processing.mouth import mouth_keep_mask
+from localfaceswap.processing.mouth import MIN_INNER_RATIO, fit_mouth_contour, mouth_keep_mask
 from localfaceswap.processing.quality import validate_output
 from localfaceswap.processing.restoration import FaceRestorer
 from localfaceswap.processing.shape3d import shape_transfer
@@ -78,6 +78,8 @@ def needs_landmarks(config: SwapConfig) -> bool:
         or config.mouth_mask
         or config.enhancement
         or config.face_shape_morph > 0
+        or config.eye_refine > 0
+        or config.mouth_refine > 0
     )
 
 
@@ -208,6 +210,19 @@ def _mix(
 def _box4(bbox: Any) -> tuple[float, float, float, float]:
     x0, y0, x1, y1 = (float(v) for v in bbox)
     return x0, y0, x1, y1
+
+
+def _union(
+    roi: tuple[int, int, int, int], other: tuple[int, int, int, int] | None
+) -> tuple[int, int, int, int]:
+    if other is None:
+        return roi
+    return (
+        min(roi[0], other[0]),
+        min(roi[1], other[1]),
+        max(roi[2], other[2]),
+        max(roi[3], other[3]),
+    )
 
 
 def _keep_target(result: np.ndarray, target: np.ndarray, alpha: np.ndarray) -> np.ndarray:
@@ -511,7 +526,11 @@ class SwapPipeline:
         if cfg.mouth_content and labels is not None and points is not None:
             with timer.stage("mouth_content"):
                 mouth_keep, mouth_fill, mouth_info = mouth_keep_mask(
-                    labels, apply_affine(aligned.forward, points), crop_size
+                    labels,
+                    apply_affine(aligned.forward, points),
+                    crop_size,
+                    # fitted lips line up with the target's teeth, even a thin row of them
+                    min_inner_ratio=0.0 if cfg.mouth_refine > 0 else MIN_INNER_RATIO,
                 )
         with timer.stage("swap_inference"):
             passes = cfg.swap_passes
@@ -631,16 +650,24 @@ class SwapPipeline:
                 max(roi[3], enh_roi[3]),
             )
             mask_info["enhancement"] = cfg.enhancement_model
-        if cfg.eye_refine > 0 and points is not None and self.landmarker is not None:
-            with timer.stage("eye_refine"):
+        refine = cfg.eye_refine > 0 or cfg.mouth_refine > 0
+        if refine and points is not None and self.landmarker is not None:
+            with timer.stage("landmark_refine"):
                 result_points = self.landmarker.estimate(result, face)
-                result, eye_roi, eye_info = fit_eye_contours(
-                    result, result_points, points, cfg.eye_refine
-                )
-                if eye_roi is not None:
-                    roi = (min(roi[0], eye_roi[0]), min(roi[1], eye_roi[1]),
-                           max(roi[2], eye_roi[2]), max(roi[3], eye_roi[3]))  # fmt: skip
-            mask_info["eye_refine"] = eye_info
+            if cfg.eye_refine > 0:
+                with timer.stage("eye_refine"):
+                    result, eye_roi, eye_info = fit_eye_contours(
+                        result, result_points, points, cfg.eye_refine
+                    )
+                roi = _union(roi, eye_roi)
+                mask_info["eye_refine"] = eye_info
+            if cfg.mouth_refine > 0:
+                with timer.stage("mouth_refine"):
+                    result, lip_roi, lip_info = fit_mouth_contour(
+                        result, result_points, points, cfg.mouth_refine
+                    )
+                roi = _union(roi, lip_roi)
+                mask_info["mouth_refine"] = lip_info
         if cfg.skin_texture > 0 and labels is not None and upscale > SKIN_TEXTURE_MIN_UPSCALE:
             with timer.stage("skin_texture"):
                 skin = class_map(labels, SKIN_TEXTURE_CLASSES, (crop_size, crop_size)) * mask

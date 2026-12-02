@@ -2,6 +2,15 @@
 
 All state is reset at scene cuts and when a track is (re)acquired, so smoothing never
 carries information across unrelated shots.
+
+Landmark smoothing (``smooth_landmarks``) is *centred*: frame ``i`` is smoothed with the
+frames before and after it (the video pipeline delays frames by the window), so there is
+no lag behind a moving head. The 106 points are split into the rigid head motion (5-point
+similarity: position, scale, roll; this is what places the swapped face) and the
+expression (points in the aligned face frame). The rigid part is smoothed strongly with a
+local bandwidth chosen per frame (still head: wide linear fit; changing motion: quadratic
+fit or a narrower window, picked by estimated bias^2 + variance); the expression is only
+lightly smoothed so lips and eyes keep up with speech and blinks.
 """
 
 from __future__ import annotations
@@ -10,6 +19,23 @@ import math
 
 import cv2
 import numpy as np
+
+from localfaceswap.analysis.alignment import (
+    apply_affine,
+    arcface_template,
+    estimate_similarity,
+    invert_affine,
+)
+from localfaceswap.video.tracking import FIVE_FROM_106
+
+# Normalisation frame for the rigid/expression split (any fixed 5-point template works).
+_TEMPLATE = arcface_template(112).astype(np.float64)
+_TEMPLATE_CENTER = _TEMPLATE.mean(axis=0)
+_TEMPLATE_IOD = float(np.linalg.norm(_TEMPLATE[1] - _TEMPLATE[0]))
+# Per-frame landmark noise floor (inter-ocular units); measured on two local test clips:
+# 0.4-0.6 % IOD for frontal faces (initial value, not calibrated).
+NOISE_FLOOR = 0.004
+TUKEY_C = 4.685  # robust weights: frames off the local fit by > C x noise get weight 0
 
 
 def _alpha(cutoff: float, dt: float) -> float:
@@ -113,3 +139,120 @@ class SceneCutDetector:
         if prev is None:
             return False
         return float(cv2.compareHist(prev, hist, cv2.HISTCMP_CORREL)) < self.threshold
+
+
+# ------------------------------------------------------------------ centred smoothing
+def _rigid_params(points106: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(position x, position y, log scale, roll) of the face and its points in the
+    normalised face frame. Position = image point of the template centre."""
+    forward = estimate_similarity(np.asarray(points106, np.float64)[FIVE_FROM_106], _TEMPLATE)
+    inverse = invert_affine(forward)
+    centre = apply_affine(inverse, _TEMPLATE_CENTER[None])[0]
+    scale = math.sqrt(abs(float(np.linalg.det(inverse[:, :2]))))
+    roll = math.atan2(float(inverse[1, 0]), float(inverse[0, 0]))
+    params = np.array([centre[0], centre[1], math.log(max(scale, 1e-9)), roll])
+    return params, apply_affine(forward, points106)
+
+
+def _from_rigid(params: np.ndarray, local: np.ndarray) -> np.ndarray:
+    x, y, log_s, roll = (float(v) for v in params)
+    s = math.exp(log_s)
+    rot = s * np.array([[math.cos(roll), -math.sin(roll)], [math.sin(roll), math.cos(roll)]])
+    inverse = np.zeros((2, 3))
+    inverse[:, :2] = rot
+    inverse[:, 2] = np.array([x, y]) - rot @ _TEMPLATE_CENTER
+    return apply_affine(inverse, local)
+
+
+def _hat(dt: np.ndarray, weights: np.ndarray, degree: int, row: int = 0) -> np.ndarray | None:
+    """Row ``row`` of the weighted least-squares hat matrix: coefficient ``row`` of the
+    local polynomial = hat @ y. None when the fit is under-determined."""
+    keep = weights > 1e-6
+    if int(keep.sum()) <= degree or len(np.unique(np.round(dt[keep], 6))) <= degree:
+        return None
+    design = np.vander(dt, degree + 1, increasing=True)
+    wd = design * weights[:, None]
+    try:
+        normal_inv = np.linalg.inv(design.T @ wd)
+    except np.linalg.LinAlgError:
+        return None
+    return np.asarray((normal_inv @ wd.T)[row])
+
+
+def _fit_rigid(
+    dt: np.ndarray, z: np.ndarray, centre: int, sigma_max: float
+) -> tuple[np.ndarray, dict[str, float]]:
+    """Smoothed value at dt=0 of each column of ``z`` (inter-ocular units)."""
+    gauss = np.exp(-0.5 * (dt / sigma_max) ** 2)
+    quad = _hat(dt, gauss, 2)
+    curve = _hat(dt, gauss, 2, row=2)
+    robust = np.ones(len(dt))
+    noise = np.full(z.shape[1], NOISE_FLOOR)
+    curvature = np.zeros(z.shape[1])
+    if quad is not None and curve is not None:
+        design = np.vander(dt, 3, increasing=True)
+        coef = np.stack([_hat(dt, gauss, 2, row=k) for k in range(3)]) @ z
+        resid = z - design @ coef
+        # robust per-frame weights (a single landmark glitch must not bend the fit)
+        r = np.linalg.norm(resid, axis=1)
+        scale = max(1.4826 * float(np.median(r)), NOISE_FLOOR * 2.0)
+        robust = np.clip(1.0 - (r / (TUKEY_C * scale)) ** 2, 0.0, 1.0) ** 2
+        robust[centre] = max(robust[centre], 1e-3)  # the frame itself never drops out
+        dof = max(float(gauss.sum()) - 3.0, 1.0)
+        noise = np.maximum(np.sqrt((gauss[:, None] * resid**2).sum(axis=0) / dof), NOISE_FLOOR)
+        a = 2.0 * (curve @ z)
+        var_a = 4.0 * noise**2 * float((curve**2).sum())
+        curvature = np.sqrt(np.maximum(a**2 - var_a, 0.0))  # significant curvature only
+    best = z[centre].copy()
+    best_err = noise**2  # raw frame: variance only
+    info = {"degree": 0.0, "sigma_s": 0.0}
+    for degree in (1, 2):
+        for sigma in (sigma_max, sigma_max / 2):
+            w = np.exp(-0.5 * (dt / sigma) ** 2) * robust
+            hat = _hat(dt, w, degree)
+            if hat is None:
+                continue
+            var = noise**2 * float((hat**2).sum())
+            bias = 0.5 * curvature * float(hat @ dt**2) if degree == 1 else 0.0
+            err = var + bias**2
+            better = err < best_err
+            if better.any():
+                best = np.where(better, hat @ z, best)
+                best_err = np.where(better, err, best_err)
+                info = {"degree": float(degree), "sigma_s": float(sigma)}
+    return best, info
+
+
+def smooth_landmarks(
+    times: np.ndarray,
+    points: np.ndarray,
+    centre: int,
+    rigid_window: float,
+    shape_window: float,
+) -> np.ndarray:
+    """Centred smoothing of frame ``centre`` from ``points`` (N x 106 x 2) at ``times``.
+
+    All frames must belong to the same track segment (no scene cut / re-acquisition in
+    between); ``rigid_window`` / ``shape_window`` are half-widths in seconds (the Gaussian
+    sigma is half of it). Returns float32 106 x 2 points.
+    """
+    times = np.asarray(times, np.float64)
+    points = np.asarray(points, np.float64)
+    dt = times - times[centre]
+    if len(points) < 2 or rigid_window <= 0:
+        return points[centre].astype(np.float32)
+    params, local = zip(*(_rigid_params(p) for p in points), strict=True)
+    q = np.array(params)
+    q[:, 3] = q[centre, 3] + (q[:, 3] - q[centre, 3] + np.pi) % (2 * np.pi) - np.pi  # unwrap
+    unit = math.exp(q[centre, 2]) * _TEMPLATE_IOD  # one inter-ocular distance in pixels
+    z = q.copy()
+    z[:, :2] /= unit
+    z_s, _ = _fit_rigid(dt, z, centre, rigid_window / 2.0)
+    z_s[:2] *= unit
+    local_arr = np.array(local)
+    if shape_window > 0:
+        w = np.exp(-0.5 * (dt / (shape_window / 2.0)) ** 2)
+        shape = np.tensordot(w / w.sum(), local_arr, axes=1)
+    else:
+        shape = local_arr[centre]
+    return _from_rigid(z_s, shape).astype(np.float32)

@@ -483,3 +483,35 @@ def test_3d_face_shape_needs_the_face_mesh_and_high_uses_it():
         )
     assert load_config(env={}, profile="high").face_shape_mode == "3d"
     assert load_config(env={}, profile="balanced").face_shape_mode == "2d"
+
+
+class _ResultLandmarker:
+    """Target points on the first call (target), ``result`` points afterwards (the swap)."""
+
+    def __init__(self, target, result):
+        self.calls = [target, result]
+
+    def estimate(self, image, face):
+        return (self.calls.pop(0) if len(self.calls) > 1 else self.calls[0]).copy()
+
+
+def test_mouth_refine_moves_the_swapped_opening_to_the_target():
+    target_pts = fake_106(300, 205, 70, mouth_gap=24)
+    narrow = fake_106(300, 205, 70, mouth_gap=10)  # the swap narrowed the opening
+    pipe = make_pipeline([face_at(300, 200, 1.2)], _ResultLandmarker(target_pts, narrow),
+                         color_matching=False, occlusion_mask=False, mouth_refine=0.5)  # fmt: skip
+    timer = StageTimer()
+    identity = pipe.extract_identity(synthetic_image(seed=6), timer)
+    res = pipe.swap_target(identity, synthetic_image(400, 600, seed=5), timer)
+    info = res.metadata["mask"]["mouth_refine"]
+    assert info["max_move_px"] > 3 and {"landmark_refine", "mouth_refine"} <= set(timer.timings)
+
+
+def test_refine_stages_require_the_landmark_model():
+    from localfaceswap.core.pipeline import needs_landmarks
+
+    base = {"mask_mode": "soft", "mouth_mask": False, "source_cleanup": "off",
+            "face_shape_morph": 0.0, "enhancement": False}  # fmt: skip
+    assert not needs_landmarks(SwapConfig(**base))
+    assert needs_landmarks(SwapConfig(**base, mouth_refine=0.5))
+    assert needs_landmarks(SwapConfig(**base, eye_refine=0.5))

@@ -133,7 +133,8 @@ faceswap video --source s.jpg --input in.mp4 --output out.mkv --target-face-inde
 ```
 
 Pipeline: probe -> decode thread (bounded queue) -> scene-cut detection -> target tracking ->
-landmark smoothing -> shared image engine (`swap_face`) -> encode thread (bounded queue) ->
+lookahead (`video.smoothing_window`) -> centred landmark smoothing -> shared image engine
+(`swap_face`) -> encode thread (bounded queue) ->
 audio stream copy -> output validation (frame count, duration, audio streams) -> atomic rename.
 
 - The source identity is encoded once; sessions are reused for every frame.
@@ -143,7 +144,7 @@ audio stream copy -> output validation (frame count, duration, audio streams) ->
   unchanged**; another person is never swapped instead.
 - Between detections (`video.detection_interval`) the 106-point landmark model tracks the face
   (~ms instead of ~hundreds of ms for multi-scale detection).
-- Temporal state (One Euro landmark filter, color-parameter EMA, mouth-mask hysteresis) is
+- Temporal state (landmark smoothing, color-parameter EMA, mouth-mask hysteresis) is
   reset at scene cuts and on track re-acquisition.
 - `--workers N` / `video.workers` (default 1): scene cuts, tracking and smoothing stay in
   frame order, while up to N frames run `swap_face` (swap inference, parsing, masks, colour,
@@ -167,8 +168,15 @@ audio stream copy -> output validation (frame count, duration, audio streams) ->
   `detection.fallback_threshold`), coasting (full for `gate_coast_frames` = 2 frames, then
   0), head yaw (106-landmark yaw proxy, full up to `gate_yaw_start` 0.85, 0 at `gate_yaw_end`
   1.15; on FFHQ smoke/development swaps held up to ~0.8 and showed artefacts from ~0.85) and,
-  on detection frames, agreement of the 106 landmarks with the detector (0.15 -> 0.35
-  inter-ocular distances). The swap strength follows the score, falling over
+  agreement of the 106 landmarks with the detector (0.15 -> 0.35 inter-ocular distances),
+  measured on detection frames and kept for the track's tracked/coasted frames until the
+  next detection. Scoring it on detection frames only let the swap fade back in on the 4
+  frames in between: on a 240-frame clip showing only the back of the head (the detector
+  found a "face" in the hair, agreement 0.38-1.09 on every detection) 211 frames got a
+  source face painted on the hair; now 0. Frontal clips are unchanged (180/180 swapped,
+  same gate statistics); on a 912-frame real log 6 of 184 detections were above 0.15
+  (0.17-0.25, mouth hidden by food), which now lowers the strength for their whole
+  intervals instead of making it oscillate. The swap strength follows the score, falling over
   `fade_out_frames` (3) and rising over `fade_in_frames` (3), so the swap fades instead of
   popping; strength 0 leaves the frame unswapped. `metadata.gate` counts faded/skipped frames
   and the limiting factor. Synthetic check (real models, FFHQ face, a grey board sliding over
@@ -177,11 +185,37 @@ audio stream copy -> output validation (frame count, duration, audio streams) ->
   reappears. Trade-off: during a fade the target's own face shows partly for a few frames
   (set `fade_in_frames: 1` for an immediate return). Thresholds are initial values; pitch
   (looking up/down), eating/drinking objects and per-region occlusion are not gated yet.
-- Landmark smoothing (`video.smoothing_beta`, One Euro speed coefficient): the old value 5
-  made the swapped face lag a moving head (a "floating layer"): on synthetic FFHQ clips
-  (30 fps, head sway/rotation) the landmarks used were 0.035 inter-ocular distances off on
-  average (0.076 P95); 50 gives 0.010 (no smoothing 0.009) while keeping still-head jitter
-  low (0.0009 vs 0.0024 without smoothing). Real-video jitter is **not measured**.
+- **Centred landmark smoothing** (`video.smoothing_window`, default 0.1 s): the swapped face
+  is placed by the 5-point alignment, so landmark noise moved it around a still target face
+  (the swap "jumping" inside the face), and every re-detection (each `detection_interval`
+  frames) re-anchored the landmark crop and made it snap (scale steps 1.5-2.4x larger on
+  re-detection frames). The causal One Euro filter (min cutoff 1.5 Hz, beta 50) hardly
+  smoothed: the landmark noise itself looked like motion and opened the filter. Frames are
+  now delayed by the window and each one is smoothed with the frames before *and after* it,
+  so there is no lag. The 106 points are split into the rigid head motion (position, scale,
+  roll of the 5-point similarity: where the swap is placed) and the expression (points in
+  the aligned face frame). The rigid part gets a per-frame local bandwidth: Gaussian
+  weighted linear or quadratic fit, full or half window, chosen by estimated bias^2 +
+  variance (curvature from the quadratic fit, only where it exceeds its noise), robust
+  (Tukey) weights against single-frame landmark glitches. The expression part is smoothed
+  only lightly (`smoothing_shape_window` 0.034 s) so lips and eyes keep up with speech.
+  Smoothing never crosses a scene cut, a lost or re-acquired track. Measured on frontal
+  segments of two local test clips (not in the repo) (60 fps / 30 fps, 260 frames each), median
+  |second difference| of the alignment (frame-to-frame jitter): centre 0.70 / 0.97 % IOD
+  raw, 0.61 / 0.74 with One Euro, **0.18 / 0.54** centred; scale 0.35 / 0.51 % -> 0.01 /
+  0.09 %; roll 0.23 / 0.28 deg -> 0.01 / 0.05 deg; mouth-open ratio deviation from the raw
+  landmarks 0.0013-0.003 (a plain 0.1 s window on all points: 0.004-0.005). Synthetic
+  motion (0.5 % IOD noise, 1-3 Hz head shake): error 0.25-0.46 % IOD vs raw 0.5 and One
+  Euro 0.8-1.8 (lag); a fixed 0.1 s linear window would give 2.8 % at 2 Hz. End to end
+  (real swaps; optical flow of the output minus the input's inside the swapped area = how
+  much the swapped face moves differently from the target face): hand-over-face / 3/4-view
+  segment (240 frames, 60 fps) 1.39 -> **1.13 px** mean (P95 2.57 -> 2.08), excess flicker
+  7.7 -> 6.9; frontal segments: 0.340 -> 0.336 px (60 fps) and 0.283 -> 0.301 px (30 fps),
+  i.e. no measurable change where the landmarks are already steady. Cost ~3.6 ms/frame;
+  extra RAM = the delayed frames (`window x fps`, at most 16 frames). Remaining flicker on
+  steady faces sits in the eyes/mouth/hairline (per-pixel map), not in the face position.
+  `smoothing_window: 0` restores the causal One Euro filter (`smoothing_min_cutoff`,
+  `smoothing_beta`) without delay.
 - Inner-mouth protection (images and video) grows the protected polygon by its feather width,
   so the teeth next to the lips stay the target's (16 FFHQ open-mouth faces: teeth dE to the
   target 3.87 -> 1.31, inner mouth 5.19 -> 1.82).
@@ -318,6 +352,23 @@ detail; it made them softer) and dehazing hazy source lenses before encoding (id
 -0.007, eye contrast +0.3, fired on 11/25 clear real glasses). Hazy source lenses: keep
 `glasses_correction` on (a synthetic milky lens lowered output eye contrast by 9 % without
 it, 3 % with it); on Colab that needs the glasses basis uploaded in cell 4.
+
+**Mouth fit / teeth** (`quality.mouth_refine`, 0-1, default 0; `configs/default.yaml`: 0.5):
+InSwapper redraws the teeth at 128 px (blurred, gapped teeth) and renders the mouth opening
+partly from the source (fuller lips, a narrower or shifted gap: 285-329 vs 494-554 inner-mouth
+pixels on two talking frames), so the target's teeth pasted back by `mouth_content` met
+swapped lips of another shape at their edges. After the swap the result's 106-point inner
+lips and mouth corners are re-estimated and moved this fraction towards the target's (local
+TPS, a ring around the mouth fixed, moves limited to 0.12 mouth widths); the target's
+inner mouth is then kept even when it is only a thin row of teeth (the 8 % sliver limit of
+`mouth_content` is lifted, since the lips now line up). 36 smile/talk/eating frames from two
+local test clips (no restoration, as in video), against the current output: teeth dE to the
+target 1.49 -> 1.38 (core) / 2.50 -> 2.17 (edge band), lips IoU 0.793 -> 0.830, identity
+proxy -0.002 (1.0: teeth the same, identity -0.007; slivers kept without the fit: edge band
+2.24). Tried and dropped: growing the kept teeth area (more target lip, identity -0.006 to
+-0.014, teeth unchanged) and a colour-based teeth detector (caught the skin around the lips,
+missed small teeth). Limit: teeth the parser does not label (tiny, blurred, behind food) are
+still drawn by InSwapper. Not run on the FFHQ development set yet, so the profiles keep 0.
 
 **3D face-shape transfer** (`quality.face_shape_mode: 3d`; on in `high`, `2d` in balanced;
 needs the `hands` extra and `mediapipe_face_landmarker`, Apache-2.0, ~3.8 MB): InSwapper only

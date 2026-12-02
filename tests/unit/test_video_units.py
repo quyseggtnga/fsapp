@@ -554,3 +554,15 @@ def test_prepare_frame_keeps_temporal_state_through_a_false_cut():
         assert face is not None
     assert events["scene_cut_ignored"] == 1 and events["scene_cut"] == 0
     assert events["cut_ignored"] == 1
+
+
+def test_detection_landmark_agreement_is_carried_through_tracked_frames():
+    world = FakeWorld()
+    world.faces = [(_face(150, 150), np.eye(4)[0])]
+    tracker = _tracker(world, interval=3)
+    rgb = np.zeros((300, 400, 3), np.uint8)
+    updates = [tracker.update(rgb, i) for i in range(4)]
+    assert [u.event for u in updates] == ["acquired", "tracked", "tracked", "redetected"]
+    assert all(u.track_landmark_error is not None for u in updates)
+    assert updates[1].landmark_error is None  # per-frame field: detection frames only
+    assert updates[1].track_landmark_error == updates[0].landmark_error

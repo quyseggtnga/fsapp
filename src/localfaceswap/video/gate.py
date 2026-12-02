@@ -17,8 +17,11 @@ instead of popping on/off. Strength 0 skips the swap for that frame.
   while the landmarks are still followed);
 * pose: the yaw proxy of the 106 landmarks ramps from ``gate_yaw_start`` to
   ``gate_yaw_end`` (FFHQ smoke/development: swaps hold up to ~0.8, artefacts from ~0.85);
-* landmarks: on detection frames, the 106-point landmarks disagreeing with the detector's
-  5 points (typical 0.04-0.06 inter-ocular distances) ramp from 0.15 to 0.35.
+* landmarks: the 106-point landmarks disagreeing with the detector's 5 points (typical
+  0.04-0.06 inter-ocular distances) ramp from 0.15 to 0.35. Measured on detection frames
+  and kept for the track's tracked/coasted frames until the next detection: a "face" the
+  detector finds on hair, the back of the head or a hand gets landmarks that never agree,
+  and scoring only the detection frames let the swap fade back in between them.
 """
 
 from __future__ import annotations

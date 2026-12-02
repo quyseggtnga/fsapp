@@ -1,8 +1,10 @@
 """Video swap orchestration.
 
-probe -> decode (thread, bounded queue) -> scene cut -> track/associate -> smooth ->
-swap_face (shared image engine; ``video.workers`` threads) -> encode (thread, bounded
-queue) -> audio mux -> output validation -> atomic rename.
+probe -> decode (thread, bounded queue) -> scene cut -> track/associate -> lookahead
+(``smoothing_window``: frames wait until the frames after them are tracked) -> centred
+landmark smoothing -> swap gate / mouth / occluders -> swap_face (shared image engine;
+``video.workers`` threads) -> encode (thread, bounded queue) -> audio mux -> output
+validation -> atomic rename.
 
 The source identity is encoded once. Sessions are the FaceSwapper's (no reloads, no
 copies). Scene cuts, tracking and temporal smoothing always run in frame order on the
@@ -43,8 +45,14 @@ from localfaceswap.video.decoder import VideoFrame, iter_frames, probe_video
 from localfaceswap.video.encoder import OUTPUT_EXTENSIONS, VideoEncoder, mux_audio
 from localfaceswap.video.gate import MIN_STRENGTH, SwapGate, frame_score
 from localfaceswap.video.occlusion import TemporalOcclusion
-from localfaceswap.video.temporal import EmaFilter, Hysteresis, OneEuroFilter, SceneCutDetector
-from localfaceswap.video.tracking import TargetTracker, five_points
+from localfaceswap.video.temporal import (
+    EmaFilter,
+    Hysteresis,
+    OneEuroFilter,
+    SceneCutDetector,
+    smooth_landmarks,
+)
+from localfaceswap.video.tracking import TargetTracker, TrackUpdate, five_points
 
 if TYPE_CHECKING:
     from localfaceswap.api import FaceSwapper, ImageInput
@@ -326,6 +334,33 @@ def swap_video(
             pending.popleft()
             emit(job, outcome)
 
+    lookahead = (
+        _Lookahead(video_cfg.smoothing_window, video_cfg.smoothing_shape_window)
+        if video_cfg.smoothing and video_cfg.smoothing_window > 0
+        else None
+    )
+
+    def dispatch(item: _Tracked) -> None:
+        """Temporal stage (frame order) and swap submission of one tracked frame."""
+        t0 = time.perf_counter()
+        frame = item.frame
+        face, hints = _finish_frame(
+            frame, item.update, item.cut, item.points, temporal, item.timer, video_cfg, cfg,
+            item.record,
+        )  # fmt: skip
+        prepare_ms = item.track_ms + (time.perf_counter() - t0) * 1000.0
+        job = _Job(frame, item.timer, face, hints, prepare_ms, item.record)
+        outcome: Future[_Outcome] | _Outcome
+        if face is None:
+            temporal.color.finish(frame.index)
+            outcome = (frame.rgb, False, None, 0.0)
+        elif executor is None:
+            outcome = _swap_job(job, pipeline, identity, temporal.color)
+        else:
+            outcome = executor.submit(_swap_job, job, pipeline, identity, temporal.color)
+        pending.append((job, outcome))
+        drain(max_in_flight)
+
     frame_log = (
         open(video_cfg.frame_log, "w", encoding="utf-8")  # noqa: SIM115 (closed in finally)
         if video_cfg.frame_log
@@ -340,21 +375,14 @@ def swap_video(
             t0 = time.perf_counter()
             timer = StageTimer()
             record: dict[str, Any] | None = {} if frame_log is not None else None
-            face, hints = _prepare_frame(
-                frame, tracker, temporal, cuts, timer, events, similarities, video_cfg, cfg,
-                record,
-            )  # fmt: skip
-            job = _Job(frame, timer, face, hints, (time.perf_counter() - t0) * 1000.0, record)
-            outcome: Future[_Outcome] | _Outcome
-            if face is None:
-                temporal.color.finish(frame.index)
-                outcome = (frame.rgb, False, None, 0.0)
-            elif executor is None:
-                outcome = _swap_job(job, pipeline, identity, temporal.color)
-            else:
-                outcome = executor.submit(_swap_job, job, pipeline, identity, temporal.color)
-            pending.append((job, outcome))
-            drain(max_in_flight)
+            update, cut = _track_frame(frame, tracker, cuts, timer, events, similarities, record)
+            tracked = _Tracked(frame, timer, update, cut, record,
+                               (time.perf_counter() - t0) * 1000.0)  # fmt: skip
+            ready = lookahead.push(tracked) if lookahead is not None else [tracked]
+            for item in ready:
+                dispatch(item)
+        for item in lookahead.flush() if lookahead is not None else []:
+            dispatch(item)
         drain(0)
         frames_out.put(_SENTINEL)
         for thread in threads:
@@ -433,22 +461,104 @@ def _frames(pipe: _Pipe) -> Iterator[VideoFrame]:
         yield item
 
 
-def _prepare_frame(
+@dataclass
+class _Tracked:
+    """A frame whose tracking is done and whose temporal processing is pending."""
+
+    frame: VideoFrame
+    timer: StageTimer
+    update: TrackUpdate
+    cut: bool
+    record: dict[str, Any] | None
+    track_ms: float
+    segment: int | None = None  # continuous track segment (None: no tracked face)
+    points: np.ndarray | None = None  # centred-smoothed landmarks (set by _Lookahead)
+
+
+# Frames held back for the centred smoothing window at most (bounded RAM at high fps).
+MAX_LOOKAHEAD_FRAMES = 16
+
+
+class _Lookahead:
+    """Delays tracked frames until their centred smoothing window is complete.
+
+    A frame is released (in order) once a frame more than ``window`` seconds later has
+    been tracked, its track segment ended (scene cut, lost/re-acquired face) or the
+    stream ended. Only frames of the same segment are smoothed together; past frames keep
+    only their time and landmarks.
+    """
+
+    def __init__(self, window: float, shape_window: float) -> None:
+        self.window = window
+        self.shape_window = shape_window
+        self._pending: deque[_Tracked] = deque()
+        self._history: deque[tuple[int, float, np.ndarray]] = deque()
+        self._segment = 0
+        self._open = False
+
+    def push(self, item: _Tracked) -> list[_Tracked]:
+        update = item.update
+        if update.points is None or update.face is None:
+            self._open = False
+        else:
+            if item.cut or update.reacquired or not self._open:
+                self._segment += 1
+                self._open = True
+            item.segment = self._segment
+        self._pending.append(item)
+        return self._release(final=False)
+
+    def flush(self) -> list[_Tracked]:
+        return self._release(final=True)
+
+    def _ready(self, item: _Tracked) -> bool:
+        if item.segment is None or len(self._pending) > MAX_LOOKAHEAD_FRAMES:
+            return True
+        last = self._pending[-1]
+        return last.segment != item.segment or last.frame.time_s - item.frame.time_s >= self.window
+
+    def _release(self, final: bool) -> list[_Tracked]:
+        out: list[_Tracked] = []
+        while self._pending and (final or self._ready(self._pending[0])):
+            item = self._pending.popleft()
+            if item.segment is not None:
+                with item.timer.stage("smoothing"):
+                    item.points = self._smooth(item)
+            out.append(item)
+        return out
+
+    def _smooth(self, item: _Tracked) -> np.ndarray:
+        assert item.update.points is not None
+        t0, seg = item.frame.time_s, item.segment
+        while self._history and (
+            self._history[0][0] != seg or t0 - self._history[0][1] > self.window
+        ):
+            self._history.popleft()
+        times = [t for _, t, _ in self._history] + [t0]
+        points = [p for _, _, p in self._history] + [item.update.points]
+        centre = len(times) - 1
+        for later in self._pending:
+            if later.segment != seg or later.frame.time_s - t0 > self.window:
+                break
+            assert later.update.points is not None
+            times.append(later.frame.time_s)
+            points.append(later.update.points)
+        self._history.append((seg, t0, item.update.points))  # type: ignore[arg-type]
+        return smooth_landmarks(
+            np.array(times), np.array(points), centre, self.window, self.shape_window
+        )
+
+
+def _track_frame(
     frame: VideoFrame,
     tracker: TargetTracker,
-    temporal: _Temporal,
     cuts: SceneCutDetector,
     timer: StageTimer,
     events: Counter[str],
     similarities: list[float],
-    video_cfg: VideoConfig,
-    swap_cfg: SwapConfig,
-    record: dict[str, Any] | None = None,
-) -> tuple[DetectedFace | None, FaceHints | None]:
-    """Sequential part of a frame (frame order): scene cut, tracking, temporal smoothing.
-
-    ``record`` (optional) receives the frame's diagnostics (numbers and event names only).
-    """
+    record: dict[str, Any] | None,
+) -> tuple[TrackUpdate, bool]:
+    """Frame-order stage 1: scene cut and tracking. Returns (update, scene cut?)."""
     rgb = frame.rgb
     with timer.stage("scene_cut"):
         cut = cuts(rgb)
@@ -462,7 +572,6 @@ def _prepare_frame(
     if cut:
         events["scene_cut"] += 1
         tracker.reset(scene_cut=True)
-        temporal.reset(frame.index)
     if continued is not None:
         update = continued
     else:
@@ -486,6 +595,47 @@ def _prepare_frame(
         )
     if update.identity_similarity is not None:
         similarities.append(update.identity_similarity)
+    return update, cut
+
+
+def _prepare_frame(
+    frame: VideoFrame,
+    tracker: TargetTracker,
+    temporal: _Temporal,
+    cuts: SceneCutDetector,
+    timer: StageTimer,
+    events: Counter[str],
+    similarities: list[float],
+    video_cfg: VideoConfig,
+    swap_cfg: SwapConfig,
+    record: dict[str, Any] | None = None,
+) -> tuple[DetectedFace | None, FaceHints | None]:
+    """Both sequential stages of a frame without lookahead (causal One Euro smoothing).
+
+    ``record`` (optional) receives the frame's diagnostics (numbers and event names only).
+    """
+    update, cut = _track_frame(frame, tracker, cuts, timer, events, similarities, record)
+    return _finish_frame(frame, update, cut, None, temporal, timer, video_cfg, swap_cfg, record)
+
+
+def _finish_frame(
+    frame: VideoFrame,
+    update: TrackUpdate,
+    cut: bool,
+    smoothed: np.ndarray | None,
+    temporal: _Temporal,
+    timer: StageTimer,
+    video_cfg: VideoConfig,
+    swap_cfg: SwapConfig,
+    record: dict[str, Any] | None = None,
+) -> tuple[DetectedFace | None, FaceHints | None]:
+    """Frame-order stage 2: temporal state, swap gate, mouth, occluders -> swap inputs.
+
+    ``smoothed``: centred-smoothed landmarks from the lookahead; None = causal One Euro
+    filter (``video.smoothing``) or the raw landmarks.
+    """
+    if cut:
+        temporal.reset(frame.index)
     if update.face is None or update.points is None:
         if video_cfg.swap_gate:
             temporal.gate.step(0.0)
@@ -493,7 +643,9 @@ def _prepare_frame(
     if update.reacquired:
         temporal.reset(frame.index)
     points = update.points
-    if video_cfg.smoothing:
+    if smoothed is not None:
+        points = smoothed
+    elif video_cfg.smoothing:
         scale = float(np.linalg.norm(points[38] - points[88]))
         points = temporal.landmarks(points, frame.time_s, scale)
     face = DetectedFace(
@@ -502,7 +654,12 @@ def _prepare_frame(
     strength = 1.0
     if video_cfg.swap_gate:
         score = frame_score(
-            points, face.confidence, update.coast_age, update.landmark_error, swap_cfg, video_cfg
+            points,
+            face.confidence,
+            update.coast_age,
+            update.track_landmark_error,
+            swap_cfg,
+            video_cfg,
         )
         if cut or update.event == "acquired":
             temporal.gate.reset(score.value)  # nothing to fade from

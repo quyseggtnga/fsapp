@@ -138,6 +138,7 @@ YAML_MAPPING: dict[tuple[str, str], str] = {
     ("quality", "face_shape_mode"): "face_shape_mode",
     ("quality", "skin_texture"): "skin_texture",
     ("quality", "eye_refine"): "eye_refine",
+    ("quality", "mouth_refine"): "mouth_refine",
     ("quality", "enhancement"): "enhancement",
     ("quality", "enhancement_model"): "enhancement_model",
     ("quality", "enhancement_blend"): "enhancement_blend",
@@ -249,6 +250,10 @@ class SwapConfig(BaseModel):
     # After the swap: move the result's 106-point eye contours this fraction towards the
     # target's (a squinting/smiling source leaks into the eye opening and position).
     eye_refine: float = Field(default=0.0, ge=0.0, le=1.0)
+    # After the swap: move the result's mouth opening (inner lips + corners) this fraction
+    # towards the target's, then keep the target's teeth even in a thin gap (needs
+    # mouth_content). InSwapper narrows/shifts the opening, so pasted teeth were cut.
+    mouth_refine: float = Field(default=0.0, ge=0.0, le=1.0)
 
     max_image_pixels: int = Field(default=40_000_000, ge=1)
     max_file_bytes: int = Field(default=64 * 1024 * 1024, ge=1)
@@ -342,8 +347,19 @@ class VideoConfig(BaseModel):
     reacquire_frames: int = Field(default=15, ge=0, le=300)
     # HSV histogram correlation below which a scene cut is declared.
     scene_cut_threshold: float = Field(default=0.6, ge=-1.0, le=1.0)
-    smoothing: bool = True  # One Euro filter on landmarks
-    smoothing_min_cutoff: float = Field(default=1.5, gt=0.0)  # Hz
+    smoothing: bool = True  # landmark smoothing (centred window, or One Euro with window 0)
+    # Centred (zero-lag) smoothing: half-width in seconds of the window around each frame;
+    # frames are delayed by this much (at most MAX_LOOKAHEAD_FRAMES). The rigid head motion
+    # (position/scale/roll = where the swapped face is placed) gets a per-frame bandwidth
+    # (still: wide linear fit, changing motion: quadratic / narrower). Two local test clips
+    # (30/60 fps, frontal segments): alignment jitter 0.70/0.97 -> 0.18/0.54 % IOD
+    # (One Euro 1.5/50: 0.61/0.74); synthetic 1-3 Hz head motion never worse than raw.
+    # 0 = the causal One Euro filter below (lags moving heads, little smoothing at rest).
+    smoothing_window: float = Field(default=0.1, ge=0.0, le=0.5)
+    # Expression (lips, eyes, jaw in the aligned face frame): light smoothing only, so the
+    # mouth keeps up with speech.
+    smoothing_shape_window: float = Field(default=0.034, ge=0.0, le=0.5)
+    smoothing_min_cutoff: float = Field(default=1.5, gt=0.0)  # Hz (One Euro, window 0)
     # speed coefficient (IOD/s). 5 made the swapped face lag a moving head by 0.035 IOD on
     # average (synthetic FFHQ clips, 30 fps); 50: 0.010 with still-low jitter at rest.
     smoothing_beta: float = Field(default=50.0, ge=0.0)

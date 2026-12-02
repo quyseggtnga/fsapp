@@ -21,8 +21,13 @@ nothing is kept rather than keeping the target's lips.
 
 from __future__ import annotations
 
+from typing import Any
+
 import cv2
 import numpy as np
+
+from localfaceswap.analysis.landmarks import INNER_MOUTH_106, MOUTH_CORNERS_106
+from localfaceswap.processing.face_shape import warp_points
 
 INNER_MOUTH_CLASS = 11
 LIP_CLASSES = (12, 13)
@@ -41,12 +46,17 @@ FEATHER = 0.02  # x mouth width
 
 
 def mouth_keep_mask(
-    labels: np.ndarray, points_crop: np.ndarray, crop_size: int
+    labels: np.ndarray,
+    points_crop: np.ndarray,
+    crop_size: int,
+    min_inner_ratio: float = MIN_INNER_RATIO,
 ) -> tuple[np.ndarray | None, np.ndarray | None, dict[str, float]]:
     """(soft keep mask, boolean pre-swap fill mask, info) in crop space; None when empty.
 
     Only what sticks out of the lips is filled before the swap; the inner mouth is only
     pasted back (filling it made InSwapper redraw the lips and lowered identity).
+    ``min_inner_ratio``: 0 when the swapped lips are fitted to the target's opening
+    (``fit_mouth_contour``), so thin rows of teeth are kept as well.
     """
     lab = cv2.resize(
         labels.astype(np.uint8), (crop_size, crop_size), interpolation=cv2.INTER_NEAREST
@@ -77,7 +87,7 @@ def mouth_keep_mask(
             ):
                 protruding |= blob
     lips_area = max(float(lips.sum()), 1.0)
-    if float(inner.sum()) < MIN_INNER_RATIO * lips_area:
+    if float(inner.sum()) < min_inner_ratio * lips_area:
         inner = np.zeros_like(inner)
     info = {
         "inner_mouth_px": float(inner.sum()),
@@ -101,3 +111,42 @@ def mouth_keep_mask(
     )
     fill = protruding if protruding.any() else None
     return np.clip(soft, 0.0, 1.0).astype(np.float32), fill, info
+
+
+# ------------------------------------------------------------------ lip contour fitting
+RING_X, RING_Y = 0.85, 0.65  # fixed elliptic ring around the mouth (x mouth width)
+RING_POINTS = 12
+MAX_LIP_MOVE = 0.12  # per-point move limit, x mouth width (landmark failures stay local)
+MIN_LIP_MOVE_PX = 0.5
+
+
+def fit_mouth_contour(
+    image: np.ndarray, result_points: np.ndarray, target_points: np.ndarray, strength: float
+) -> tuple[np.ndarray, tuple[int, int, int, int] | None, dict[str, Any]]:
+    """Warp ``image`` so the swapped mouth opening (inner lips + corners) moves
+    ``strength`` of the way to the target's; a ring around the mouth stays fixed.
+
+    InSwapper renders the mouth opening partly from the source (fuller lips, a narrower
+    or shifted gap): the target's teeth pasted back afterwards were then cut by the
+    swapped lips (missing / gapped teeth). With the opening fitted they line up.
+    """
+    idx = [*MOUTH_CORNERS_106, *INNER_MOUTH_106]  # corners + the opening
+    res = np.asarray(result_points, np.float64)
+    tgt = np.asarray(target_points, np.float64)
+    cur, goal = res[idx], tgt[idx]
+    width = float(np.linalg.norm(tgt[MOUTH_CORNERS_106[0]] - tgt[MOUTH_CORNERS_106[1]]))
+    info: dict[str, Any] = {}
+    if width < 4.0 or strength <= 0:
+        return image, None, info
+    move = (goal - cur) * float(strength)
+    norms = np.linalg.norm(move, axis=1)
+    move *= np.minimum(1.0, MAX_LIP_MOVE * width / np.maximum(norms, 1e-9))[:, None]
+    info["max_move_px"] = round(float(np.max(norms)), 2)
+    info["clipped"] = bool((norms > MAX_LIP_MOVE * width).any())
+    if float(np.abs(move).max()) < MIN_LIP_MOVE_PX:
+        return image, None, info
+    centre = tgt[MOUTH_POINTS_106].mean(axis=0)
+    ang = np.linspace(0, 2 * np.pi, RING_POINTS, endpoint=False)
+    ring = centre + width * np.stack([RING_X * np.cos(ang), RING_Y * np.sin(ang)], axis=1)
+    warped, roi = warp_points(image, cur, cur + move, ring, ring)
+    return warped, roi, info
