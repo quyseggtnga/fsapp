@@ -153,6 +153,8 @@ class FaceHints:
     strength: float = 1.0  # video swap gate: 1 = full swap, <1 = mixed with the original
     # video temporal occluders: soft mask (image size) of pixels kept from the target
     occluder_alpha: np.ndarray | None = None
+    # video: (face mask, target crop, forward affine) -> temporally consistent face mask
+    mask_filter: Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray] | None = None
 
 
 # Hands kept from the target only when they come within this share of the face size of
@@ -210,6 +212,25 @@ def _mix(
 def _box4(bbox: Any) -> tuple[float, float, float, float]:
     x0, y0, x1, y1 = (float(v) for v in bbox)
     return x0, y0, x1, y1
+
+
+# Colour statistics: parser skin/nose, eroded by this share of the crop (no edge pixels
+# of eyes, brows, lips, nostrils or hair); used when enough pixels remain.
+STATS_SKIN_CLASSES = (1, 10)
+STATS_SKIN_ERODE = 0.02
+STATS_SKIN_MIN_SHARE = 0.05
+
+
+def _skin_statistics_mask(
+    labels: np.ndarray, crop_size: int, hole: np.ndarray
+) -> np.ndarray | None:
+    skin = class_map(labels, STATS_SKIN_CLASSES, (crop_size, crop_size), sigma=0) > 0.5
+    radius = max(1, int(round(STATS_SKIN_ERODE * crop_size)))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
+    skin = (cv2.erode(skin.astype(np.uint8), kernel) > 0) & ~hole
+    if skin.mean() < STATS_SKIN_MIN_SHARE:
+        return None
+    return skin.astype(np.float32)
 
 
 def _union(
@@ -594,6 +615,9 @@ class SwapPipeline:
             with timer.stage("occlusion_mask"):
                 mask = mask * self.parser.replaceable_mask(aligned.crop, labels)
             mask_info["occlusion_mask"] = True
+        if hints.mask_filter is not None:
+            with timer.stage("mask_temporal"):
+                mask = hints.mask_filter(mask, aligned.crop, aligned.forward)
         color_params: dict[str, Any] = {}
         if cfg.color_matching:
             with timer.stage("color_matching"):
@@ -612,6 +636,10 @@ class SwapPipeline:
                     )
                 else:
                     stats_mask = stats_base * aligned.valid_mask
+                    if labels is not None:  # skin only: no eyes, brows, lips, teeth, hair
+                        skin_only = _skin_statistics_mask(labels, crop_size, hole)
+                        if skin_only is not None:
+                            stats_mask = stats_mask * skin_only
                     swapped, color_params = match_color_lab(
                         swapped, reference, stats_mask, params_filter=hints.color_filter
                     )

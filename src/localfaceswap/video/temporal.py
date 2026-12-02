@@ -256,3 +256,51 @@ def smooth_landmarks(
     else:
         shape = local_arr[centre]
     return _from_rigid(z_s, shape).astype(np.float32)
+
+
+# ------------------------------------------------------------------ face-mask stability
+class MaskTemporalFilter:
+    """Temporal consistency of the face alpha (aligned-crop space), guided by the target.
+
+    The per-frame mask (landmark polygon x skin/parsing guards x occlusion classes) is
+    recomputed on every frame, so its edge flickers where the parser or the skin model
+    hesitates (hairline, beard, jaw shadow). The previous frame's mask is warped into the
+    current crop (relative alignment transform) and mixed in with weight
+    ``history * exp(-(d / sigma)^2)``, where ``d`` is how much the *target* crop changed
+    at that pixel: where the target is static the mask may not jump; where it changed (a
+    hand arrives, the mouth opens, a blink) the current mask is used as is, so occluders
+    are never smeared. Pixels outside the image (``valid``) always take the current mask.
+    """
+
+    def __init__(self, history: float, sigma: float = 4.0) -> None:
+        self.history = history
+        self.sigma = sigma
+        self.reset()
+
+    def reset(self) -> None:
+        self._state: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+
+    def __call__(self, mask: np.ndarray, crop: np.ndarray, forward: np.ndarray) -> np.ndarray:
+        mask = np.asarray(mask, np.float32)
+        crop_f = np.asarray(crop, np.float32)
+        out = mask
+        if self._state is not None and self._state[0].shape == mask.shape and self.history > 0:
+            prev_mask, prev_crop, prev_forward = self._state
+            size = (mask.shape[1], mask.shape[0])
+            rel = np.asarray(forward, np.float64) @ np.vstack(
+                [invert_affine(prev_forward), [0.0, 0.0, 1.0]]
+            )  # previous crop -> current crop
+            linear = cv2.INTER_LINEAR
+            warped_mask = cv2.warpAffine(
+                prev_mask, rel, size, flags=linear, borderMode=cv2.BORDER_CONSTANT, borderValue=-1.0
+            )
+            warped_crop = cv2.warpAffine(
+                prev_crop, rel, size, flags=linear, borderMode=cv2.BORDER_REPLICATE
+            )
+            change = np.abs(crop_f - warped_crop).mean(axis=2)
+            change = np.asarray(cv2.GaussianBlur(change, (0, 0), max(1.0, mask.shape[0] / 128.0)))
+            weight = self.history * np.exp(-((change / self.sigma) ** 2))
+            weight[warped_mask < 0] = 0.0  # no history outside the previous crop
+            out = (weight * np.maximum(warped_mask, 0.0) + (1.0 - weight) * mask).astype(np.float32)
+        self._state = (out, crop_f, np.asarray(forward, np.float64))
+        return np.clip(out, 0.0, 1.0)

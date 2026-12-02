@@ -48,6 +48,7 @@ from localfaceswap.video.occlusion import TemporalOcclusion
 from localfaceswap.video.temporal import (
     EmaFilter,
     Hysteresis,
+    MaskTemporalFilter,
     OneEuroFilter,
     SceneCutDetector,
     smooth_landmarks,
@@ -115,9 +116,9 @@ class SwapCancelled(Exception):
 ColorFilter = Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]]
 
 
-class OrderedColor:
-    """Applies the stateful temporal colour filter in frame order while frames are swapped
-    concurrently.
+class OrderedFilter:
+    """Applies a stateful temporal filter (colour EMA, mask filter) in frame order while
+    frames are swapped concurrently.
 
     Frame ``i`` gets its filter from :meth:`for_frame`; calling it blocks until every
     earlier frame has used the filter or been :meth:`finish`-ed (no face, swap error, too
@@ -126,8 +127,8 @@ class OrderedColor:
     a sequential run.
     """
 
-    def __init__(self, ema: EmaFilter, stop: threading.Event) -> None:
-        self._ema = ema
+    def __init__(self, fn: Any, stop: threading.Event) -> None:
+        self._fn = fn  # callable with reset()
         self._stop = stop
         self._cond = threading.Condition()
         self._next = 0
@@ -141,7 +142,7 @@ class OrderedColor:
     def _consume_reset(self, index: int) -> None:
         if index in self._resets:
             self._resets.discard(index)
-            self._ema.reset()
+            self._fn.reset()
 
     def _advance(self) -> None:
         while self._next in self._finished:
@@ -156,15 +157,15 @@ class OrderedColor:
                 self._finished.add(index)
                 self._advance()
 
-    def for_frame(self, index: int) -> ColorFilter:
-        def apply(ratio: np.ndarray, shift: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def for_frame(self, index: int) -> Callable[..., Any]:
+        def apply(*args: Any) -> Any:
             with self._cond:
                 while self._next != index:
                     if self._stop.is_set():
                         raise SwapCancelled("video job cancelled")
                     self._cond.wait(timeout=0.1)
                 self._consume_reset(index)
-                out = self._ema(ratio, shift)
+                out = self._fn(*args)
                 self._next += 1
                 self._advance()
             return out
@@ -172,17 +173,21 @@ class OrderedColor:
         return apply
 
 
+OrderedColor = OrderedFilter  # backwards-compatible name
+
+
 class _Temporal:
     """Per-track temporal state (reset on scene cuts and track re-acquisition).
 
     Landmarks and mouth state are updated on the calling thread in frame order; the colour
-    filter is used from the swap workers, hence :class:`OrderedColor`.
+    and mask filters are used from the swap workers, hence :class:`OrderedFilter`.
     """
 
     def __init__(self, video_cfg: VideoConfig, mouth_on: float, stop: threading.Event) -> None:
         self.cfg = video_cfg
         self.landmarks = OneEuroFilter(video_cfg.smoothing_min_cutoff, video_cfg.smoothing_beta)
-        self.color = OrderedColor(EmaFilter(video_cfg.color_smoothing), stop)
+        self.color = OrderedFilter(EmaFilter(video_cfg.color_smoothing), stop)
+        self.mask = OrderedFilter(MaskTemporalFilter(video_cfg.mask_smoothing), stop)
         self.mouth = Hysteresis(mouth_on, mouth_on * video_cfg.mouth_close_ratio)
         # swap gate: kept across track losses (it fades back in), reset only explicitly
         self.gate = SwapGate(video_cfg.fade_in_frames, video_cfg.fade_out_frames)
@@ -202,6 +207,7 @@ class _Temporal:
         """Reset at frame ``index`` (the colour filter resets at that frame's turn)."""
         self.landmarks.reset()
         self.color.reset_at(index)
+        self.mask.reset_at(index)
         self.mouth.reset()
         if self.occlusion is not None:
             self.occlusion.reset()
@@ -348,16 +354,19 @@ def swap_video(
             frame, item.update, item.cut, item.points, temporal, item.timer, video_cfg, cfg,
             item.record,
         )  # fmt: skip
+        if item.record is not None:
+            item.record["track_segment"] = item.segment  # smoothing never crosses segments
         prepare_ms = item.track_ms + (time.perf_counter() - t0) * 1000.0
         job = _Job(frame, item.timer, face, hints, prepare_ms, item.record)
         outcome: Future[_Outcome] | _Outcome
         if face is None:
             temporal.color.finish(frame.index)
+            temporal.mask.finish(frame.index)
             outcome = (frame.rgb, False, None, 0.0)
         elif executor is None:
-            outcome = _swap_job(job, pipeline, identity, temporal.color)
+            outcome = _swap_job(job, pipeline, identity, temporal)
         else:
-            outcome = executor.submit(_swap_job, job, pipeline, identity, temporal.color)
+            outcome = executor.submit(_swap_job, job, pipeline, identity, temporal)
         pending.append((job, outcome))
         drain(max_in_flight)
 
@@ -583,6 +592,7 @@ def _track_frame(
             frame=frame.index,
             time_s=round(frame.time_s, 4),
             scene_cut=bool(cut),
+            scene_id=events["scene_cut"],  # shots so far (0 = the first shot)
             event=update.event,
             confidence=None if update.face is None else round(float(update.face.confidence), 3),
             coast_age=update.coast_age,
@@ -697,13 +707,14 @@ def _finish_frame(
         enhance=video_cfg.enhancement,
         reshape=video_cfg.face_shape_morph,
         color_filter=temporal.color.for_frame(frame.index),
+        mask_filter=temporal.mask.for_frame(frame.index) if video_cfg.mask_smoothing > 0 else None,
         strength=strength,
         occluder_alpha=occluder,
     )
     return face, hints
 
 
-def _swap_job(job: _Job, pipeline: Any, identity: Any, color: OrderedColor) -> _Outcome:
+def _swap_job(job: _Job, pipeline: Any, identity: Any, temporal: _Temporal) -> _Outcome:
     """Per-frame swap (may run on a worker thread); always releases the frame's colour turn."""
     assert job.face is not None
     started = time.perf_counter()
@@ -713,7 +724,8 @@ def _swap_job(job: _Job, pipeline: Any, identity: Any, color: OrderedColor) -> _
     except FaceSwapError as exc:  # keep the original frame, never abort the whole video
         image, did_swap, error_code = job.frame.rgb, False, exc.code
     finally:
-        color.finish(job.frame.index)
+        temporal.color.finish(job.frame.index)
+        temporal.mask.finish(job.frame.index)
     return image, did_swap, error_code, (time.perf_counter() - started) * 1000.0
 
 

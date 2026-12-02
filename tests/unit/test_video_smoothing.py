@@ -169,3 +169,75 @@ def test_lookahead_is_bounded_at_high_frame_rates():
 def test_video_config_smoothing_window_defaults():
     cfg = VideoConfig()
     assert cfg.smoothing and cfg.smoothing_window == 0.1 and cfg.smoothing_shape_window > 0
+
+
+# ------------------------------------------------------------------ face-mask stability
+def _crop(seed=0):
+    rng = np.random.default_rng(seed)
+    return rng.integers(80, 180, (128, 128, 3)).astype(np.uint8)
+
+
+def test_mask_filter_holds_the_edge_where_the_target_is_static():
+    from localfaceswap.video.temporal import MaskTemporalFilter
+
+    f = MaskTemporalFilter(history=0.6)
+    crop, fwd = _crop(), np.array([[1.0, 0, 0], [0, 1.0, 0]])
+    a = np.zeros((128, 128), np.float32)
+    a[30:100, 30:100] = 1.0
+    b = a.copy()
+    b[30:100, 96:100] = 0.0  # the parser hesitated: the edge jumps by 4 px
+    f(a, crop, fwd)
+    out = f(b, crop, fwd)
+    assert 0.5 < out[60, 98] < 0.7  # held towards the previous edge
+    assert out[60, 60] == 1.0 and out[5, 5] == 0.0
+
+
+def test_mask_filter_follows_where_the_target_changed():
+    from localfaceswap.video.temporal import MaskTemporalFilter
+
+    f = MaskTemporalFilter(history=0.6)
+    fwd = np.array([[1.0, 0, 0], [0, 1.0, 0]])
+    crop = _crop()
+    full = np.ones((128, 128), np.float32)
+    f(full, crop, fwd)
+    hand = crop.copy()
+    hand[40:80, 40:80] = 20  # an occluder arrives: the mask drops there
+    cut = full.copy()
+    cut[40:80, 40:80] = 0.0
+    out = f(cut, hand, fwd)
+    assert out[60, 60] < 0.01  # no smear over the occluder
+    f.reset()
+    assert np.array_equal(f(cut, hand, fwd), cut)
+
+
+def test_mask_filter_compensates_the_alignment_shift():
+    from localfaceswap.video.temporal import MaskTemporalFilter
+
+    f = MaskTemporalFilter(history=0.6)
+    yy, xx = np.mgrid[0:200, 0:200]
+    scene = np.stack([(xx * 7 + yy * 3) % 200 + 30] * 3, axis=2).astype(np.uint8)
+    m = np.zeros((128, 128), np.float32)
+    m[30:100, 30:100] = 1.0
+    f0 = np.array([[1.0, 0, -10.0], [0, 1.0, -10.0]])
+    f1 = np.array([[1.0, 0, -13.0], [0, 1.0, -10.0]])  # the head moved 3 px
+    import cv2
+
+    f(m, cv2.warpAffine(scene, f0, (128, 128)), f0)
+    m1 = np.zeros_like(m)
+    m1[30:100, 27:97] = 1.0  # the same mask, moved with the face
+    out = f(m1, cv2.warpAffine(scene, f1, (128, 128)), f1)
+    assert np.abs(out - m1)[20:110, 20:110].max() < 0.05  # history warped, not lagging
+
+
+def test_colour_statistics_use_skin_only():
+    from localfaceswap.core.pipeline import _skin_statistics_mask
+
+    labels = np.ones((256, 256), np.int64)  # skin
+    labels[100:130, 60:200] = 4  # eyes
+    labels[200:230, 90:170] = 12  # lips
+    hole = np.zeros((128, 128), bool)
+    hole[0:20, 0:20] = True
+    m = _skin_statistics_mask(labels, 128, hole)
+    assert m is not None and m[57, 64] == 0.0 and m[107, 64] == 0.0  # eyes, lips out
+    assert m[30, 64] == 1.0 and m[5, 5] == 0.0  # skin in, hole out
+    assert _skin_statistics_mask(np.zeros((256, 256), np.int64), 128, hole) is None

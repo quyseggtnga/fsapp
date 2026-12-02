@@ -89,6 +89,7 @@ video:
   smoothing_shape_window: 0.034  # lips/eyes (expression): light smoothing only
   smoothing_min_cutoff: 1.5 # One Euro (smoothing_window 0)
   smoothing_beta: 50.0      # One Euro: higher = less lag behind a moving head
+  mask_smoothing: 0.0       # 0-0.95: face-mask edge held where the target is static (opt-in, try 0.6)
   color_smoothing: 0.8      # EMA weight of past color-correction parameters
   mouth_close_ratio: 0.75   # mouth mask hysteresis (off threshold = on * ratio)
   queue_size: 4             # bounded decode/encode queues (frames)

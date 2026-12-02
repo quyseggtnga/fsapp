@@ -360,6 +360,10 @@ class VideoConfig(BaseModel):
     # mouth keeps up with speech.
     smoothing_shape_window: float = Field(default=0.034, ge=0.0, le=0.5)
     smoothing_min_cutoff: float = Field(default=1.5, gt=0.0)  # Hz (One Euro, window 0)
+    # Face-mask temporal consistency: weight of the previous frame's mask (warped into the
+    # current crop) where the target crop did not change; 0 = per-frame masks. Opt-in: on a
+    # 30 fps test clip (high profile) edge-band flicker 0.857 -> 0.842 (0.6), i.e. noise.
+    mask_smoothing: float = Field(default=0.0, ge=0.0, lt=1.0)
     # speed coefficient (IOD/s). 5 made the swapped face lag a moving head by 0.035 IOD on
     # average (synthetic FFHQ clips, 30 fps); 50: 0.010 with still-low jitter at rest.
     smoothing_beta: float = Field(default=50.0, ge=0.0)

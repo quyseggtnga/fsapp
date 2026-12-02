@@ -216,6 +216,21 @@ audio stream copy -> output validation (frame count, duration, audio streams) ->
   steady faces sits in the eyes/mouth/hairline (per-pixel map), not in the face position.
   `smoothing_window: 0` restores the causal One Euro filter (`smoothing_min_cutoff`,
   `smoothing_beta`) without delay.
+- **Colour statistics on skin only** (images with `color_mode: global` and video): the
+  bounded LAB mean/std transfer took its statistics over the whole landmark face, so the
+  source's eyes, brows, lips and teeth (different from the target's) biased the skin
+  colour. With the face parser available (balanced/high) only parser skin/nose eroded by
+  2 % of the crop, minus hands/filled mouth content, is used (falls back to the whole face
+  below 5 % of the crop). 38 frames from two local test clips (global mode, no
+  restoration): skin mean-colour dE to the target 0.96 -> 0.74 (|da,db| 0.46 -> 0.25).
+- **Face-mask temporal consistency** (`video.mask_smoothing`, opt-in, default 0): the
+  previous frame's face mask, warped into the current crop, is mixed in where the target
+  crop did not change (weight `mask_smoothing x exp(-(change/4)^2)`), so occluders and
+  expressions are never smeared. On a 30 fps test clip (high profile) the edge-band
+  flicker moved 0.857 -> 0.842 (noise level: the masks there were already stable), so it
+  stays off; try 0.6 on clips with a flickering hairline/beard edge. ~1.7 ms/frame.
+- `frame_log` also reports `scene_id` (shots so far) and `track_segment` (smoothing never
+  crosses segments).
 - Inner-mouth protection (images and video) grows the protected polygon by its feather width,
   so the teeth next to the lips stay the target's (16 FFHQ open-mouth faces: teeth dE to the
   target 3.87 -> 1.31, inner mouth 5.19 -> 1.82).
